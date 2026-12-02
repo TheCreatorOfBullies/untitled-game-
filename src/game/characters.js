@@ -1,0 +1,36 @@
+// Персонажи: уникальные способности, статы, цвета (18+ файтинг)
+export const CHARACTERS = [
+  {
+    id: 'malakar',
+    name: 'МАЛАКАР',
+    title: 'Рогатый берсерк',
+    desc: 'Демон-кузнец. Спецприём: Огненный шар ада — сжигает на расстоянии.',
+    special: 'fireball',
+    specialName: 'ОГНЕННЫЙ ШАР',
+    hp: 110, speed: 4.2, punchDmg: 7, kickDmg: 11,
+    colors: { armor: 0x8a1a1a, cloth: 0x1a0a0a, skin: 0xc98a5a, horn: 0xe8dcc0, eye: 0xff2200, cape: 0x3a0000, glow: '#ff4400' },
+    stats: { power: 9, speed: 5, range: 6 },
+  },
+  {
+    id: 'vex',
+    name: 'ВЕКС',
+    title: 'Неоновый ассасин',
+    desc: 'Кибер-ниндзя. Спецприём: Теневой рывок — исчезает и бьёт в спину.',
+    special: 'dash',
+    specialName: 'ТЕНЕВОЙ РЫВОК',
+    hp: 95, speed: 5.6, punchDmg: 6, kickDmg: 9,
+    colors: { armor: 0x2a1a4a, cloth: 0x0a0a1a, skin: 0xd8b090, horn: 0x05d9e8, eye: 0x05d9e8, cape: 0x1a0a3a, glow: '#b967ff' },
+    stats: { power: 6, speed: 10, range: 5 },
+  },
+  {
+    id: 'titan',
+    name: 'ТИТАН-9',
+    title: 'Бронированный гигант',
+    desc: 'Экспериментальная броня. Спецприём: Сейсмический удар — волна по земле.',
+    special: 'slam',
+    specialName: 'СЕЙСМИКА',
+    hp: 130, speed: 3.4, punchDmg: 9, kickDmg: 13,
+    colors: { armor: 0x4a4a52, cloth: 0x1a1a1e, skin: 0x8a7a6a, horn: 0xff7a18, eye: 0xffaa00, cape: 0x2a2a2a, glow: '#ff7a18' },
+    stats: { power: 10, speed: 3, range: 7 },
+  },
+];
