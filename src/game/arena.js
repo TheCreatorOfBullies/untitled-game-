@@ -1,20 +1,21 @@
 import * as THREE from 'three';
 
 /* ============================================================================
-   Арена: голубое небо, солнце, облака, большие земляные площади с детальными
-   процедурными текстурами 1024² (трава + грязь + камни), валуны, кусты травы.
+   Арена v2: голубое небо, круглые холмы, пушистые белые облака,
+   гладкая текстура земли 2048² (без плиточных пятен), камни-препятствия
+   (по ним можно споткнуться в прыжке), трава.
 ============================================================================ */
 
-// --- шум для процедурных текстур ---
+// --- шум для процедурных текстур (периодический — без швов) ---
 function makeNoise(seed = 1) {
   const rand = (() => { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
   const grid = [];
   const N = 64;
   for (let i = 0; i < N * N; i++) grid.push(rand());
   return (x, y) => {
-    const xi = Math.floor(x) % N, yi = Math.floor(y) % N;
-    const xf = x - Math.floor(x), yf = y - Math.floor(y);
-    const s = (a, b) => grid[((a % N) + N) % N * N + ((b % N) + N) % N];
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const s = (a, b) => grid[(((a % N) + N) % N) * N + (((b % N) + N) % N)];
     const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
     return s(xi, yi) * (1 - u) * (1 - v) + s(xi + 1, yi) * u * (1 - v) +
            s(xi, yi + 1) * (1 - u) * v + s(xi + 1, yi + 1) * u * v;
@@ -27,34 +28,42 @@ function fbm(noise, x, y, oct = 4) {
   return v;
 }
 
-/** Трава с пятнами грязи и камешками — 1024². */
+/** Земля: мягкий градиент травы с пятнами грязи — 2048², без «квадратов». */
 function makeGroundTexture() {
-  const S = 1024;
+  const S = 2048;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const ctx = c.getContext('2d');
-  const n1 = makeNoise(7), n2 = makeNoise(23), n3 = makeNoise(99);
+  const n1 = makeNoise(7), n2 = makeNoise(23), n3 = makeNoise(99), n4 = makeNoise(5);
   const img = ctx.createImageData(S, S);
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
-      const u = x / S * 16, v = y / S * 16;
-      const grass = fbm(n1, u, v, 5);
-      const dirtMask = fbm(n2, u * 0.5 + 3, v * 0.5 + 3, 4);
-      const speck = n3(x / 3, y / 3);
-      // база: трава
-      let r = 66 + grass * 60, g = 105 + grass * 70, b = 44 + grass * 40;
-      // грязь там, где dirtMask высокий
-      const dm = Math.max(0, dirtMask - 0.52) * 2.4;
+      const u = x / S * 8, v = y / S * 8;
+      const grass = fbm(n1, u, v, 5);                    // крупные переливы травы
+      const patch = fbm(n2, u * 0.35 + 3, v * 0.35 + 3, 3); // редкие пятна земли
+      const fine = fbm(n4, u * 6, v * 6, 3);             // мелкая структура
+      const grain = n3(x / 2.1, y / 2.1);                // зерно
+      // база: трава, мягкие переходы
+      let r = 74 + grass * 46 + fine * 18;
+      let g = 112 + grass * 58 + fine * 22;
+      let b = 54 + grass * 34 + fine * 12;
+      // грязь — плавные области
+      const dm = Math.max(0, patch - 0.56) * 2.2;
       if (dm > 0) {
-        const dr = 105 + grass * 55, dg = 78 + grass * 40, db = 50 + grass * 26;
-        r = r * (1 - dm) + dr * dm;
-        g = g * (1 - dm) + dg * dm;
-        b = b * (1 - dm) + db * dm;
+        const t = Math.min(1, dm);
+        r = r * (1 - t) + (112 + grass * 40) * t;
+        g = g * (1 - t) + (86 + grass * 34) * t;
+        b = b * (1 - t) + (58 + grass * 22) * t;
       }
-      // камешки
-      if (speck > 0.965) { r = 130; g = 126; b = 118; }
-      // мелкий шум-детализация
-      const d = (speck - 0.5) * 26;
+      // сухая трава местами
+      const dry = Math.max(0, fbm(n2, u * 0.5 + 11, v * 0.5 + 11, 3) - 0.6) * 2;
+      if (dry > 0) {
+        const t = Math.min(0.7, dry);
+        r = r * (1 - t) + (140 + grass * 40) * t;
+        g = g * (1 - t) + (132 + grass * 38) * t;
+        b = b * (1 - t) + (72 + grass * 24) * t;
+      }
+      const d = (grain - 0.5) * 16 + (fine - 0.5) * 14;
       const i = (y * S + x) * 4;
       img.data[i] = Math.max(0, Math.min(255, r + d));
       img.data[i + 1] = Math.max(0, Math.min(255, g + d));
@@ -63,16 +72,10 @@ function makeGroundTexture() {
     }
   }
   ctx.putImageData(img, 0, 0);
-  // тропинка-пятно в центре (вытоптанная земля)
-  const grad = ctx.createRadialGradient(S / 2, S / 2, S * 0.05, S / 2, S / 2, S * 0.30);
-  grad.addColorStop(0, 'rgba(122,94,62,0.75)');
-  grad.addColorStop(1, 'rgba(122,94,62,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, S, S);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 10);
+  tex.repeat.set(9, 9);
   tex.anisotropy = 8;
   return tex;
 }
@@ -90,10 +93,10 @@ function makeRockTexture() {
       const u = x / S * 10, v = y / S * 10;
       const base = fbm(n, u, v, 5);
       const crack = Math.abs(fbm(n2, u * 2, v * 2, 3) - 0.5);
-      let g = 70 + base * 95;
-      if (crack < 0.03) g *= 0.45;               // трещины
+      let g = 88 + base * 92;
+      if (crack < 0.03) g *= 0.55;
       const i = (y * S + x) * 4;
-      img.data[i] = g * 1.02; img.data[i + 1] = g; img.data[i + 2] = g * 0.94;
+      img.data[i] = g * 1.03; img.data[i + 1] = g; img.data[i + 2] = g * 0.93;
       img.data[i + 3] = 255;
     }
   }
@@ -104,20 +107,33 @@ function makeRockTexture() {
   return tex;
 }
 
-/** Облако (мягкие пучки) — с альфой. */
+/** Пушистое белое облако — много мягких кругов, сильный пушок. */
 function makeCloudTexture() {
   const S = 512;
   const c = document.createElement('canvas');
   c.width = S; c.height = S / 2;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, S, S / 2);
-  for (let i = 0; i < 26; i++) {
-    const x = S * 0.15 + Math.random() * S * 0.7;
-    const y = S * 0.18 + Math.random() * S * 0.16;
-    const r = 30 + Math.random() * 70;
+  // нижний слой — широкая подложка
+  for (let i = 0; i < 14; i++) {
+    const x = S * 0.18 + Math.random() * S * 0.64;
+    const y = S * 0.30 + Math.random() * S * 0.08;
+    const r = 46 + Math.random() * 66;
+    const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // верхние «гряды» — яркие шапки
+  for (let i = 0; i < 30; i++) {
+    const x = S * 0.20 + Math.random() * S * 0.60;
+    const y = S * 0.12 + Math.random() * S * 0.16;
+    const r = 26 + Math.random() * 52;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, 'rgba(255,255,255,0.85)');
-    g.addColorStop(0.6, 'rgba(255,255,255,0.4)');
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.75)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
@@ -131,15 +147,15 @@ function makeCloudTexture() {
 function makeGrassBladeTexture() {
   const S = 256;
   const c = document.createElement('canvas');
-  c.width = S; c.height = S;
+  c.width = c.height = S;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, S, S);
   for (let i = 0; i < 34; i++) {
     const x = 10 + Math.random() * (S - 20);
     const h = 90 + Math.random() * 140;
     const sway = (Math.random() - 0.5) * 60;
-    const g = 70 + Math.random() * 80;
-    ctx.strokeStyle = `rgb(${g * 0.55 | 0},${g + 40 | 0},${g * 0.4 | 0})`;
+    const g = 80 + Math.random() * 80;
+    ctx.strokeStyle = `rgb(${(g * 0.6) | 0},${g + 40},${(g * 0.45) | 0})`;
     ctx.lineWidth = 4 + Math.random() * 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -158,33 +174,32 @@ function makeSky() {
   c.width = 64; c.height = 512;
   const ctx = c.getContext('2d');
   const g = ctx.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, '#3a7bd5');
-  g.addColorStop(0.45, '#6fb0ea');
-  g.addColorStop(0.72, '#a8d4f5');
-  g.addColorStop(1, '#d8ecfa');
+  g.addColorStop(0, '#2f6fd0');
+  g.addColorStop(0.45, '#63a8e8');
+  g.addColorStop(0.72, '#a3d1f4');
+  g.addColorStop(1, '#d6eafa');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 64, 512);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(480, 32, 16),
+    new THREE.SphereGeometry(520, 32, 16),
     new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }),
   );
   dome.name = 'sky';
   return dome;
 }
 
-export const ARENA_RADIUS = 66;   // радиус проходимой арены
+export const ARENA_RADIUS = 100;   // радиус проходимой арены
 
 export function buildArena(scene, phy) {
   const R = ARENA_RADIUS;
 
-  // небо
   scene.add(makeSky());
   scene.background = null;
-  scene.fog = new THREE.Fog(0xbcd9f2, 140, 460);
+  scene.fog = new THREE.Fog(0xc3ddf4, 190, 620);
 
-  // земля-основа (большая)
+  // земля-основа
   const groundTex = makeGroundTexture();
   const floor = new THREE.Mesh(
     new THREE.CylinderGeometry(R + 4, R + 6, 2, 96),
@@ -195,110 +210,127 @@ export function buildArena(scene, phy) {
   scene.add(floor);
 
   // внешний луг
+  const outerTex = groundTex.clone();
+  outerTex.repeat.set(70, 70);
+  outerTex.needsUpdate = true;
   const outer = new THREE.Mesh(
-    new THREE.CircleGeometry(460, 64),
-    new THREE.MeshStandardMaterial({ map: groundTex.clone(), roughness: 1 }),
+    new THREE.CircleGeometry(480, 64),
+    new THREE.MeshStandardMaterial({ map: outerTex, roughness: 1 }),
   );
-  outer.material.map.repeat.set(60, 60);
-  outer.material.map.needsUpdate = true;
   outer.rotation.x = -Math.PI / 2;
   outer.position.y = -2.02;
   outer.receiveShadow = true;
   scene.add(outer);
 
-  // физика платформы
   phy.addPlatform(R + 4, R + 4, 0);
 
-  // свет — яркий день
-  scene.add(new THREE.HemisphereLight(0x9ecdfc, 0x4a6a3a, 1.15));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.25));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 2.6);
-  sun.position.set(60, 90, 40);
+  // свет — яркий день (модели не должны быть чёрными)
+  scene.add(new THREE.HemisphereLight(0xaed4fc, 0x5f7a48, 1.45));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.34));
+  const sun = new THREE.DirectionalLight(0xfff6e4, 2.9);
+  sun.position.set(80, 120, 55);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera;
-  sc.left = -90; sc.right = 90; sc.top = 90; sc.bottom = -90;
-  sc.near = 10; sc.far = 240;
+  sc.left = -130; sc.right = 130; sc.top = 130; sc.bottom = -130;
+  sc.near = 10; sc.far = 340;
   sun.shadow.bias = -0.0004;
   scene.add(sun);
 
-  // облака
+  // облака — белые пушистые, вертикальные, смотрят в центр
   const cloudTex = makeCloudTexture();
   const clouds = new THREE.Group();
   clouds.name = 'clouds';
-  for (let i = 0; i < 16; i++) {
-    const w = 60 + Math.random() * 120;
+  for (let i = 0; i < 24; i++) {
+    const w = 110 + Math.random() * 200;
     const cl = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, w * 0.4),
-      new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.85, depthWrite: false, fog: false }),
+      new THREE.PlaneGeometry(w, w * 0.42),
+      new THREE.MeshBasicMaterial({
+        map: cloudTex, transparent: true, opacity: 0.96,
+        depthWrite: false, fog: false, side: THREE.DoubleSide,
+      }),
     );
     const a = Math.random() * Math.PI * 2;
-    const d = 80 + Math.random() * 320;
-    cl.position.set(Math.cos(a) * d, 70 + Math.random() * 60, Math.sin(a) * d);
-    cl.rotation.x = Math.PI / 2;
-    cl.rotation.z = Math.random() * Math.PI;
+    const d = 140 + Math.random() * 300;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    cl.position.set(x, 90 + Math.random() * 100, z);
+    cl.lookAt(0, cl.position.y, 0);           // лицом к арене
     clouds.add(cl);
   }
   scene.add(clouds);
 
-  // валуны (камни) — текстура камня 1024
+  // валуны — внутренние служат препятствиями для спотыкания
   const rockTex = makeRockTexture();
   const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.95 });
   const rocks = new THREE.Group();
-  for (let i = 0; i < 42; i++) {
-    const inside = i < 8;
+  const obstacles = [];
+  for (let i = 0; i < 46; i++) {
+    const inside = i < 9;
     const a = Math.random() * Math.PI * 2;
-    const d = inside ? R * (0.72 + Math.random() * 0.2) : R + 8 + Math.random() * 120;
-    const s = inside ? 0.7 + Math.random() * 1.6 : 1.5 + Math.random() * 5;
-    const geo = new THREE.IcosahedronGeometry(s, 1);
+    const d = inside ? R * (0.55 + Math.random() * 0.38) : R + 10 + Math.random() * 130;
+    const s = inside ? 1.4 + Math.random() * 2.4 : 2 + Math.random() * 6;
+    const geo = new THREE.IcosahedronGeometry(s, 2);
     const posA = geo.attributes.position;
     for (let v = 0; v < posA.count; v++) {
       posA.setXYZ(v,
-        posA.getX(v) * (0.8 + Math.random() * 0.45),
-        posA.getY(v) * (0.55 + Math.random() * 0.5),
-        posA.getZ(v) * (0.8 + Math.random() * 0.45));
+        posA.getX(v) * (0.85 + Math.random() * 0.35),
+        posA.getY(v) * (0.6 + Math.random() * 0.45),
+        posA.getZ(v) * (0.85 + Math.random() * 0.35));
     }
     geo.computeVertexNormals();
     const rock = new THREE.Mesh(geo, rockMat);
-    rock.position.set(Math.cos(a) * d, s * 0.25, Math.sin(a) * d);
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    rock.position.set(x, s * 0.28, z);
     rock.rotation.y = Math.random() * Math.PI * 2;
     rock.castShadow = true;
     rock.receiveShadow = true;
     rocks.add(rock);
+    if (inside) {
+      obstacles.push({ x, z, r: s * 1.25, top: s * 0.95 });
+      phy.addPlatform(s * 0.8, s * 0.8, s * 0.7, x, z);   // камень твёрдый
+    }
   }
   scene.add(rocks);
 
-  // кусты травы (кресты с альфой)
+  // кусты травы
   const bladeTex = makeGrassBladeTexture();
   const bladeMat = new THREE.MeshStandardMaterial({
     map: bladeTex, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1,
   });
-  const tuftGeo = new THREE.PlaneGeometry(1.6, 1.4);
-  tuftGeo.translate(0, 0.7, 0);
+  const tuftGeo = new THREE.PlaneGeometry(2.4, 2.0);
+  tuftGeo.translate(0, 1.0, 0);
   const grass = new THREE.Group();
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 240; i++) {
     const a = Math.random() * Math.PI * 2;
-    const d = 8 + Math.random() * (R - 4);
+    const d = 10 + Math.random() * (R - 6);
     const g1 = new THREE.Mesh(tuftGeo, bladeMat);
     g1.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
     g1.rotation.y = Math.random() * Math.PI;
-    g1.castShadow = false;
     const g2 = g1.clone();
     g2.rotation.y += Math.PI / 2;
     grass.add(g1, g2);
   }
   scene.add(grass);
 
-  // дальние силуэты деревьев-скал на горизонте
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x5a7a4a, roughness: 1 });
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
-    const d = 260 + Math.random() * 140;
-    const h = 30 + Math.random() * 50;
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(40 + Math.random() * 50, h, 7), hillMat);
-    hill.position.set(Math.cos(a) * d, h / 2 - 4, Math.sin(a) * d);
-    scene.add(hill);
+  // плавные холмы-кругиши (без «конусов»)
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0x6d8b52, roughness: 1 });
+  const hillMat2 = new THREE.MeshStandardMaterial({ color: 0x5d7d4a, roughness: 1 });
+  const hills = new THREE.Group();
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + Math.random() * 0.35;
+    const d = i < 6 ? 135 + Math.random() * 70 : 270 + Math.random() * 150;
+    const r = i < 6 ? 34 + Math.random() * 30 : 55 + Math.random() * 70;
+    const h = r * (0.42 + Math.random() * 0.25);
+    const hill = new THREE.Mesh(
+      new THREE.SphereGeometry(r, 28, 18),
+      Math.random() < 0.5 ? hillMat : hillMat2,
+    );
+    hill.scale.y = h / r;
+    hill.position.set(Math.cos(a) * d, -r * 0.12, Math.sin(a) * d);
+    hill.receiveShadow = true;
+    hills.add(hill);
   }
+  scene.add(hills);
 
-  return { radius: R, clouds };
+  return { radius: R, clouds, groundMeshes: [floor, outer], obstacles };
 }

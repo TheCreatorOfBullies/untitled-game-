@@ -63,11 +63,19 @@ export function prepareModel(loaded, sp) {
     o.receiveShadow = true;
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of mats) {
-      if (m && m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
+      if (!m) continue;
+      if (m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
         m.map.colorSpace = THREE.SRGBColorSpace;
         m.needsUpdate = true;
       }
-      if (m) m.side = THREE.FrontSide;
+      // MTL-Kd часто тёмный/чёрный — при наличии текстуры цвет должен быть белым,
+      // иначе color × map = чёрная модель
+      if (m.map && m.color) m.color.set(0xffffff);
+      if ('metalness' in m) m.metalness = 0;
+      if ('roughness' in m) m.roughness = 0.92;
+      if ('shininess' in m) m.shininess = 18;
+      m.side = THREE.FrontSide;
+      m.needsUpdate = true;
     }
   });
 

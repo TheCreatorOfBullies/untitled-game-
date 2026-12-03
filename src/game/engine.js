@@ -9,8 +9,9 @@ import { autoRig, PibsAnimus } from '../animation/pibsanimus.js';
 import { paintWound, ageWounds } from './wounds.js';
 import { pretty, randomOpponent } from '../dinosaurs/registry.js';
 
-const JUMP_V = 12;
 const R = ARENA_RADIUS;
+const DOWN = new THREE.Vector3(0, -1, 0);
+const UPV = new THREE.Vector3(0, 1, 0);
 
 // заглушка-аниматор, если модель без меша (не бывает в наших зипах)
 function stubAnim(inner) {
@@ -37,7 +38,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.18;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 900);
@@ -134,6 +135,7 @@ export class Game {
       cds: { bite: 0, swipe: 0, roar: 0 },
       atk: null, hitT: 0, downT: 0, pinT: 0,
       airborne: false, latch: null,
+      landPrep: false, landCrouch: 0, tripT: 0,
       ai: { mode: 'stalk', t: 0, axis: { x: 0, y: 0 }, attack: false },
       grounded: true,
       roll: 0, rollTarget: 0,
@@ -247,6 +249,25 @@ export class Game {
       this._postStep(f, dt);
       return;
     }
+    // ---- спотыкание: ragdoll катится → лежим → встаём ----
+    if (f.state === 'tripped') {
+      const spd = Math.hypot(f.body.velocity.x, f.body.velocity.z);
+      if (spd < 1.0) f.tripT += dt; else f.tripT = 0;
+      f.model.quaternion.copy(f.body.quaternion);
+      if (f.tripT > 0.9) {
+        this.phy.disableRagdoll(f.body);
+        f.body.quaternion.set(0, 0, 0, 1);
+        f.model.quaternion.identity();
+        f.state = 'idle';
+        f.airborne = false;
+        f.anim.overlay = null;
+        f.landCrouch = 0.6; // слегка пригнувшись встаём
+        f.tripT = 0;
+      }
+      this._postStep(f, dt);
+      return;
+    }
+
     // плавный возврат из повала
     if (Math.abs(f.roll) > 0.01 && f.state !== 'downed') {
       f.roll += (0 - f.roll) * Math.min(1, dt * 7);
@@ -309,10 +330,31 @@ export class Game {
     if (mvLen > 1) { mvX /= mvLen; mvZ /= mvLen; }
 
     const b = f.body;
-    const locked = f.state === 'latch' || f.state === 'airborne';
+    const locked = f.state === 'latch' || f.state === 'airborne' || f.state === 'tripped';
     if (!locked) {
-      b.velocity.x = mvX * f.sp.speed;
-      b.velocity.z = mvZ * f.sp.speed;
+      // плавный разгон и инерция при остановке (никаких рывков)
+      const wantX = mvX * f.sp.speed;
+      const wantZ = mvZ * f.sp.speed;
+      const moving = Math.hypot(mvX, mvZ) > 0.05;
+      const rate = moving ? 2.7 : 1.45;   // торможение мягче разгона
+      const k = 1 - Math.exp(-dt * rate);
+      b.velocity.x += (wantX - b.velocity.x) * k;
+      b.velocity.z += (wantZ - b.velocity.z) * k;
+    }
+
+    // мягкая сепарация — не слипаемся и не зацикливаемся друг на друге
+    {
+      const dxS = b.position.x - opp.body.position.x;
+      const dzS = b.position.z - opp.body.position.z;
+      const dS = Math.hypot(dxS, dzS) || 0.001;
+      const rF = (f.half.x + f.half.z) * 0.5;
+      const rO = (opp.half.x + opp.half.z) * 0.5;
+      const minD = (rF + rO) * 0.9;
+      if (dS < minD) {
+        const push = (minD - dS) * 3.5;
+        b.velocity.x += (dxS / dS) * push * dt * 8;
+        b.velocity.z += (dzS / dS) * push * dt * 8;
+      }
     }
 
     // гистерезис: контакт «прыгает» (отскок решателя) — ловим землю устойчиво
@@ -329,12 +371,13 @@ export class Game {
       this.jumpLock = this.jumpLock || {};
       this.jumpLock[f.side] = true;
       f.state = 'airborne';
+      f.landPrep = false;
       f.anim.playOverlay('jump', 1.1);
       const l = Math.hypot(dx, dz) || 1;
       this.phy.muscleLunge(f.body, dx / l, dz / l, f.sp.speed * 1.35);
       // вытолкнуть из земли, иначе контакт решателя гасит вертикальный рывок
       b.position.y = Math.max(b.position.y, f.half.y + 0.25);
-      b.velocity.y = JUMP_V;
+      b.velocity.y = Math.min(22, Math.max(9.5, Math.sqrt(2 * 30 * f.sp.length * 0.38)));
       f.airborne = true;
     }
     if (!rawJump) {
@@ -342,10 +385,39 @@ export class Game {
       this.jumpLock[f.side] = false;
     }
 
-    // прыжок: приземление / захват сбоку
+    // прыжок: спотыкание / приземление / захват сбоку
     if (f.state === 'airborne') {
       const dist = Math.hypot(dx, dz);
       const latchReach = f.sp.length * 0.7 + 1.8 + opp.sp.length * 0.3;
+
+      // подготовка к приземлению: ноги выставляем вперёд-вниз
+      const gy = this._groundAt(b.position.x, b.position.z).y;
+      f.landPrep = (b.position.y - gy) < f.sp.length * 0.6;
+
+      // спотыкание о камень на пути — летим в ragdoll по инерции
+      let tripped = false;
+      if (this.arena.obstacles) {
+        for (const ob of this.arena.obstacles) {
+          const ox = b.position.x - ob.x;
+          const oz = b.position.z - ob.z;
+          if (Math.hypot(ox, oz) < ob.r + f.half.z * 0.75 &&
+              b.position.y < ob.top + f.half.y * 0.8) {
+            tripped = true;
+            break;
+          }
+        }
+      }
+      if (tripped) {
+        f.state = 'tripped';
+        f.tripT = 0;
+        const vx = b.velocity.x, vz = b.velocity.z;
+        const vl = Math.hypot(vx, vz) || 1;
+        this.phy.enableRagdoll(b, vx / vl, vz / vl, 1.5);
+        f.anim.setState('dead');
+        this._postStep(f, dt);
+        return;
+      }
+
       if (f.sp.latch && opp.state !== 'downed' && opp.state !== 'ko' && dist < latchReach && !f.grounded) {
         // захват сбоку
         f.state = 'latch';
@@ -356,6 +428,8 @@ export class Game {
         f.state = 'idle';
         f.airborne = false;
         f.anim.overlay = null;
+        f.landPrep = false;
+        f.landCrouch = 1;             // амортизация: слегка присели
       }
     }
 
@@ -398,16 +472,60 @@ export class Game {
   _postStep(f, dt) {
     // физика → модель
     f.model.position.set(f.body.position.x, f.body.position.y - f.half.y, f.body.position.z);
+    // ragdoll: корпус кувыркается — модель следует за физическим телом
+    if (f.state === 'ko' || f.state === 'tripped') {
+      f.model.quaternion.copy(f.body.quaternion);
+    }
 
     const speed = Math.hypot(f.body.velocity.x, f.body.velocity.z);
     let state = 'idle';
     if (f.state === 'ko') state = 'dead';
+    else if (f.state === 'tripped') state = 'dead';
     else if (f.state === 'downed') state = 'downed';
     else if (f.state === 'latch') state = 'latch';
     else if (f.atk) state = 'attack';
     else if (speed > 0.4) state = 'move';
     f.anim.setState(state);
-    f.anim.update(dt, speed);
+
+    if (f.landCrouch > 0) f.landCrouch = Math.max(0, f.landCrouch - dt * 2.4);
+
+    // окружение для физических ног (IK по рельефу)
+    const heading = new THREE.Vector3(
+      Math.sin(f.model.rotation.y), 0, Math.cos(f.model.rotation.y),
+    );
+    let moveDir = heading;
+    if (speed > 0.9) {
+      moveDir = new THREE.Vector3(f.body.velocity.x, 0, f.body.velocity.z).normalize();
+    }
+    const env = {
+      ray: (x, z) => this._groundAt(x, z),
+      moveDir, heading,
+      tuck: f.state === 'airborne' && !f.landPrep,
+      extend: f.state === 'airborne' && !!f.landPrep,
+      crouch: f.landCrouch || 0,
+    };
+    f.anim.update(dt, speed, env);
+  }
+
+  /** Высота и нормаль земли под точкой (рейкаст по арене). */
+  _groundAt(x, z) {
+    if (!this._grRay) this._grRay = new THREE.Raycaster();
+    if (!this._grOrigin) this._grOrigin = new THREE.Vector3();
+    this._grOrigin.set(x, 80, z);
+    this._grRay.set(this._grOrigin, DOWN);
+    this._grRay.far = 160;
+    try {
+      const hits = this._grRay.intersectObjects(this.arena.groundMeshes || [], false);
+      if (hits.length) {
+        const h = hits[0];
+        let n = UPV;
+        if (h.face) {
+          n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+        }
+        return { y: h.point.y, nx: n.x, ny: n.y, nz: n.z };
+      }
+    } catch { /* ignore */ }
+    return { y: 0, nx: 0, ny: 1, nz: 0 };
   }
 
   _spec(f, kind, opp = null) {
@@ -556,27 +674,36 @@ export class Game {
       ai.t = 0.55 + Math.random() * 0.75;
       const r = Math.random();
 
+      const L = f.sp.length;
+      const contact = ((f.half.x + f.half.z) + (opp.half.x + opp.half.z)) * 0.5;
+      ai.jumpOne = false;
+      ai.dodgeSide = Math.random() < 0.5 ? 1 : -1;
       if (opp.state === 'downed') {
-        ai.mode = dist > 3 ? 'stalk' : 'finish';
-      } else if (dist > 22) {
+        ai.mode = dist > contact + L * 0.4 ? 'stalk' : 'finish';
+      } else if (opp.atk && dist < this._spec(f, 'bite', opp).range * 1.3 && r < 0.55) {
+        ai.mode = 'dodge';           // уклон от готовящегося выпада
+        ai.t = 0.5;
+      } else if (dist < contact * 1.08 && !f.atk) {
+        ai.mode = 'retreat';         // не липнем — даём пространство
+        ai.t = 0.7;
+      } else if (dist > L * 5) {
         ai.mode = 'stalk';
-      } else if (dist > 9) {
+      } else if (dist > L * 1.8) {
         // издалека: ходит, останавливается осмотреться, изредка финт
-        ai.mode = r < 0.55 ? 'stalk' : r < 0.78 ? 'observe' : 'feint';
+        ai.mode = r < 0.5 ? 'stalk' : r < 0.74 ? 'observe' : 'feint';
         if (ai.mode === 'feint') { ai.phase = 0; ai.t = 1.1; }
-      } else if (dist > 4.5) {
+      } else if (dist > contact + L * 0.35) {
         // средняя дистанция: круги + готовность к выпаду
-        ai.mode = r < 0.45 ? 'circle' : r < 0.7 ? 'stalk' : 'commit';
+        ai.mode = r < 0.4 ? 'circle' : r < 0.68 ? 'stalk' : 'commit';
         if (ai.mode === 'commit') ai.t = 1.4;
       } else {
         // близко: то атака, то отскок
         ai.mode = r < 0.45 + aggr * 0.3 ? 'commit' : 'retreat';
-        if (ai.mode === 'commit') ai.t = 1.2;
-        else ai.t = 0.9;
+        ai.t = ai.mode === 'commit' ? 1.2 : 0.9;
       }
 
-      // раптор-ИИ прыгает на жертву с дистанции
-      ai.jumpOne = !!(f.sp.jump && dist > 5.5 && dist < 13 && r > 0.55);
+      // раптор-ИИ прыгает на жертву с дистанции (в масштабе размеров)
+      if (f.sp.jump && dist > L * 1.1 && dist < L * 2.8 && r > 0.6) ai.jumpOne = true;
     }
 
     // базис относительно направления к цели
@@ -628,6 +755,13 @@ export class Game {
           ax = 0; ay = 0;
           ai.autoAttack = true;
         }
+        break;
+      }
+      case 'dodge': {
+        const px = -uz, pz = ux;               // вбок от цели
+        const c = toCam(px, pz);
+        const sgn = (ai.dodgeSide || 1);
+        ax = c.x * sgn; ay = c.y * sgn;
         break;
       }
       case 'retreat': {
@@ -682,8 +816,8 @@ export class Game {
     this._camDir.lerp(dir, Math.min(1, dt * 4)).normalize();
 
     const L = p1.sp.length;
-    const dist = Math.max(9, Math.min(24, 6 + L * 1.6));
-    const h = 2.4 + L * 0.5;
+    const dist = Math.max(13, Math.min(36, 5 + L * 1.75));
+    const h = 3 + L * 0.55;
     const camTarget = new THREE.Vector3(
       p.x - this._camDir.x * dist,
       p.y + h,
@@ -693,9 +827,9 @@ export class Game {
     this._camPos.lerp(camTarget, k);
     this.camera.position.copy(this._camPos);
     this.camera.lookAt(
-      p.x + this._camDir.x * 3,
-      p.y + L * 0.3 + 1,
-      p.z + this._camDir.z * 3,
+      p.x + this._camDir.x * 4,
+      p.y + L * 0.33 + 1.6,
+      p.z + this._camDir.z * 4,
     );
   }
 
@@ -709,6 +843,7 @@ export class Game {
       over: this.over, winner: this.winner,
       shift: this.shiftLock,
       downed: a.state === 'downed' || b.state === 'downed',
+      tripped: a.state === 'tripped' || b.state === 'tripped',
     };
   }
 

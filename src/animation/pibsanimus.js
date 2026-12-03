@@ -246,6 +246,34 @@ export class PibsAnimus {
     this.tailN = sp.tail.joints;
     this.tailCur = new Array(this.tailN).fill(0);
     this.tailTarget = new Array(this.tailN).fill(0);
+
+    // ---- физические ноги (IK): стопы ставятся по рельефу, без скольжения ----
+    this.legsIK = {};
+    for (const [name, chain] of Object.entries(rig.legs)) {
+      const [hip, knee, ankle] = chain.map((n) => rig.bones[n]);
+      if (!hip || !knee || !ankle) continue;
+      const offA = knee.position.clone();     // тазобедренный → колено (локально)
+      const offB = ankle.position.clone();    // колено → щиколотка
+      this.legsIK[name] = {
+        hip, knee, ankle,
+        restA: offA.clone().normalize(),
+        restB: offB.clone().normalize(),
+        l1: offA.length(), l2: offB.length(),
+        side: name.endsWith('L') ? -1 : name.endsWith('R') ? 1 : 0,
+        front: name.startsWith('F'),
+        foot: {
+          plant: null, from: null, goal: null, cur: new THREE.Vector3(),
+          swing: false, t: 0, dur: 0.2,
+        },
+      };
+    }
+    this._legScale = 0;
+    this._tmpV = new THREE.Vector3();
+    this._tmpV2 = new THREE.Vector3();
+    this._tmpV3 = new THREE.Vector3();
+    this._tmpQ = new THREE.Quaternion();
+    this._tmpQ2 = new THREE.Quaternion();
+    this._tmpM = new THREE.Matrix4();
   }
 
   setState(s) {
@@ -288,12 +316,12 @@ export class PibsAnimus {
       this._set(chain[1], Math.max(0, -s2) * amp * 1.4, 0, 0);
       this._set(chain[2], Math.max(0, s2) * amp * 0.5, 0, 0);
     });
-    // корпус
-    this._pos('hips', 0, Math.abs(Math.sin(t * freq)) * amp * 0.06 * this.rig.dims.H, 0);
+    // корпус (без сильного вертикального «качания» — ноги держит IK)
+    this._pos('hips', 0, Math.abs(Math.sin(t * freq)) * amp * 0.02 * this.rig.dims.H, 0);
     this._set('spine1', Math.sin(t * freq * 2) * 0.03, Math.sin(t * freq) * 0.05, 0);
     this._set('neck1', -0.05 + Math.sin(t * freq) * 0.04, 0, 0);
     this._set('head', Math.sin(t * freq + 1) * 0.05, Math.sin(t * freq * 0.5) * 0.08, 0);
-    // руки прижаты
+    // руки прижаты (не тянутся к земле)
     for (const chain of Object.values(this.arms)) {
       this._set(chain[0], 0.3, 0, 0);
       this._set(chain[1], -0.6, 0, 0);
@@ -313,16 +341,22 @@ export class PibsAnimus {
     this._set('neck2', Math.sin(t * 1.2 + 1) * 0.04, Math.sin(t * 0.5 + 1) * 0.08, 0);
     this._set('head', Math.sin(t * 0.9) * 0.04, Math.sin(t * 0.45) * 0.18, 0);
     this._set('jaw', Math.max(0, Math.sin(t * 0.5) - 0.95) * 1.4, 0, 0);
-    for (const chain of Object.values(this.legs)) {
-      this._set(chain[0], 0.04, 0, 0);
-      this._set(chain[1], -0.08, 0, 0);
-    }
     for (const chain of Object.values(this.arms)) {
       this._set(chain[0], 0.35, 0, 0);
       this._set(chain[1], -0.7, 0, 0);
     }
     for (let i = 0; i < this.tailN; i++) {
       this.tailTarget[i] = Math.sin(t * 1.1 - i * 0.5) * 0.07 * (0.5 + this.sp.tail.whip * 0.5);
+    }
+    // ноги — IK (статическая стойка, лёгкое покачивание веса)
+    this._idleLegs(t);
+  }
+
+  /** Стоя: перенос веса между стопами (микро-свинг), стопы прибиты к земле. */
+  _idleLegs(t) {
+    for (const [name, L] of Object.entries(this.legsIK)) {
+      const w = Math.sin(t * 1.1 + (L.side > 0 ? 0 : Math.PI) + (L.front ? 0.4 : 0)) * 0.5 + 0.5;
+      L.weight = w; // для смещения сокета вниз при переносе веса
     }
   }
 
@@ -467,7 +501,7 @@ export class PibsAnimus {
     for (let i = 0; i < this.tailN; i++) this.tailTarget[i] = 0.08;
   }
 
-  update(dt, speed) {
+  update(dt, speed, env = null) {
     this.speed = speed;
     this.phase += dt * (1.5 + speed * 1.1);
     this.t += dt;
@@ -493,10 +527,209 @@ export class PibsAnimus {
       else if (k === 'jump') this._jump(t01);
       else this._idle(this.phase);
     } else if (speed > 0.4) {
-      const run = speed > this.sp.speed * 0.75;
+      const run = speed > this.sp.speed * 0.7;
       this._gait(this.phase, run ? 0.85 : 0.55, run ? 9 : 6.5);
     } else {
       this._idle(this.phase);
+    }
+
+    // приседание при приземлении (амортизация) — ниже корпус, IK согнёт ноги
+    if (env && env.crouch > 0.01 &&
+        this.state !== 'downed' && this.state !== 'dead' && this.state !== 'latch') {
+      this._pos('hips', 0, -env.crouch * this.rig.dims.H * 0.10, 0);
+    }
+
+    // ---- физические ноги: IK по рельефу, стопы прибиты, свинг с вязкостью ----
+    if (env && env.ray && Object.keys(this.legsIK).length &&
+        this.state !== 'downed' && this.state !== 'dead' && this.state !== 'latch') {
+      this._legsIK(dt, speed, env);
+    }
+  }
+
+  /**
+   * Решает ноги заново каждый кадр:
+   *  • стопа в стойке ПРИБИТА к точке земли (нет скольжения/«катания»);
+   *  • свинг — перенос к новой точке с подъёмом и вязким догоном (пружина);
+   *  • положение стопы берётся рейкастом по рельефу, стопа наклоняется по нормали;
+   *  • колено всегда сгибается вперёд (анатомия),2-костная IK-математика;
+   *  • в полёте ноги поджаты, перед землёй — вытянуты вниз.
+   */
+  _legsIK(dt, speed, env) {
+    const sk = this.rig.skinned;
+    sk.updateMatrixWorld(true);
+
+    const any = this.legsIK[Object.keys(this.legsIK)[0]];
+    if (!this._legScale) {
+      const s = any.hip.getWorldScale(new THREE.Vector3());
+      this._legScale = s.x || 1;
+    }
+    const scale = this._legScale;
+    const ray = env.ray;
+    const heading = env.heading ? env.heading.clone().setY(0).normalize() : new THREE.Vector3(0, 0, 1);
+    const moveDir = (env.moveDir && env.moveDir.lengthSq() > 0.01)
+      ? env.moveDir.clone().setY(0).normalize() : heading;
+    const upW = new THREE.Vector3(0, 1, 0);
+    const rightV = new THREE.Vector3().crossVectors(upW, heading).normalize();
+    const tuck = !!env.tuck;
+    const extend = !!env.extend;
+
+    const groundAt = (x, z) => {
+      const g = ray(x, z);
+      return g || { y: 0, nx: 0, ny: 1, nz: 0 };
+    };
+
+    for (const L of Object.values(this.legsIK)) {
+      const f = L.foot;
+      const l1 = L.l1 * scale;
+      const l2 = L.l2 * scale;
+      const legLen = l1 + l2;
+      const socket = L.hip.getWorldPosition(new THREE.Vector3());
+
+      // нормаль земли под стопой (сглаженная)
+      const smoothN = (g) => {
+        const n = new THREE.Vector3(g.nx || 0, g.ny ?? 1, g.nz || 0).normalize();
+        if (!f.nrm) f.nrm = n.clone();
+        else f.nrm.lerp(n, 1 - Math.exp(-dt * 8)).normalize();
+        return f.nrm;
+      };
+
+      // цель щиколотки из точки земли
+      const ankleFrom = (gp, nrm) => new THREE.Vector3(gp.x, gp.y, gp.z)
+        .addScaledVector(moveDir, legLen * 0.10)
+        .add(new THREE.Vector3(0, legLen * 0.11, 0));
+
+      let ankleT = null;
+      let nrm = null;
+
+      if (tuck) {
+        // в полёте — поджали лапы к корпусу
+        ankleT = socket.clone()
+          .addScaledVector(moveDir, legLen * 0.16)
+          .addScaledVector(rightV, L.side * legLen * 0.05);
+        ankleT.y -= legLen * 0.38;
+        nrm = f.nrm || upW.clone();
+        if (!f.cur.lengthSq()) f.cur.copy(ankleT);
+        f.cur.lerp(ankleT, 1 - Math.exp(-dt * 12));
+        ankleT = f.cur;
+      } else if (extend) {
+        // перед приземлением — выставили вперёд-вниз к земле
+        const ahead = socket.clone().addScaledVector(moveDir, legLen * 0.55);
+        const g = groundAt(ahead.x, ahead.z);
+        const gp = new THREE.Vector3(ahead.x, g.y, ahead.z);
+        nrm = smoothN(g);
+        ankleT = ankleFrom(gp, nrm);
+        f.plant = f.plant || gp.clone();
+        if (!f.cur.lengthSq()) f.cur.copy(ankleT);
+        f.cur.lerp(ankleT, 1 - Math.exp(-dt * 14));
+        ankleT = f.cur;
+      } else {
+        if (!f.plant) {
+          const g = groundAt(socket.x, socket.z);
+          f.plant = new THREE.Vector3(socket.x, g.y, socket.z);
+          f.cur.copy(ankleFrom(f.plant, null));
+          f.nrm = new THREE.Vector3(g.nx || 0, g.ny ?? 1, g.nz || 0).normalize();
+        }
+
+        // досягаемость стопы от текущего сокета (реальный запас длины ноги)
+        const ankleH = legLen * 0.11;
+        const dMax = (l1 + l2) * 0.97;
+        const drop = Math.max(0.05, socket.y - (f.plant.y + ankleH));
+        const xMax = Math.sqrt(Math.max(0.04, dMax * dMax - drop * drop));
+        const stanceHalf = xMax * 0.6;
+        const stride = xMax * 1.7;
+
+        // старт переноса: дрейф достиг предела досягаемости
+        if (!f.swing && speed > 0.6) {
+          const dx = socket.x - f.plant.x;
+          const dz = socket.z - f.plant.z;
+          if (Math.hypot(dx, dz) > xMax * 0.92) {
+            f.swing = true;
+            f.t = 0;
+            f.from = f.plant.clone();
+            // садимся туда, где сокет будет К концу свинга (предсказание)
+            const dur = Math.min(Math.max(stride / (2 * Math.max(speed, 1)), 0.15), 0.5);
+            const goal = socket.clone()
+              .addScaledVector(moveDir, speed * dur * 0.85 + xMax * 0.55)
+              .addScaledVector(rightV, L.side * stanceHalf);
+            const g = groundAt(goal.x, goal.z);
+            goal.y = g.y;
+            f.goal = goal;
+            f.dur = dur;
+          }
+        }
+
+        if (f.swing) {
+          f.t += dt / f.dur;
+          const tt = Math.min(1, f.t);
+          const ease = tt * tt * (3 - 2 * tt);
+          const gp = new THREE.Vector3().lerpVectors(f.from, f.goal, ease);
+          gp.y += (legLen * 0.30 + 0.5) * Math.sin(Math.PI * tt);
+          const g = groundAt(gp.x, gp.z);
+          // нормаль — от точки будущей посадки
+          const n = new THREE.Vector3(g.nx || 0, g.ny ?? 1, g.nz || 0);
+          if (!f.nrm) f.nrm = n.clone(); else f.nrm.lerp(n, 1 - Math.exp(-dt * 8)).normalize();
+          ankleT = ankleFrom(gp, f.nrm);
+          // вязкость: свинг догоняет цель пружиной
+          f.cur.lerp(ankleT, 1 - Math.exp(-dt * 18));
+          ankleT = f.cur;
+          if (f.t >= 1) { f.plant.copy(f.goal); f.swing = false; f.t = 0; }
+        } else {
+          const g = groundAt(f.plant.x, f.plant.z);
+          f.plant.y = g.y; // стопа следует за рельефом, но не скользит вбок
+          nrm = smoothN(g);
+          ankleT = ankleFrom(f.plant, nrm);
+          // стойка: стопа прибита, лёгкая вязкая доводка
+          f.cur.lerp(ankleT, 1 - Math.exp(-dt * 26));
+          ankleT = f.cur;
+        }
+        if (!ankleT) ankleT = f.cur;
+        if (!f.nrm) f.nrm = upW.clone();
+        nrm = f.nrm;
+      }
+
+      // ---------- 2-костная IK: сокет → щиколотка ----------
+      const T = (ankleT.isVector3 ? ankleT.clone() : f.cur.clone());
+      const S = socket;
+      const toT = T.clone().sub(S);
+      let d = toT.length();
+      const dMin = Math.abs(l1 - l2) + 0.03;
+      const dMax = (l1 + l2) * 0.97;
+      d = Math.min(Math.max(d, dMin), dMax);
+      const dir = toT.normalize();
+      // ось сгибания: колено ВПЕРЁД (перпендикуляр к направлению и к «вперёд»)
+      let axis = new THREE.Vector3().crossVectors(dir, heading);
+      if (axis.lengthSq() < 1e-5) axis = new THREE.Vector3().crossVectors(dir, rightV);
+      axis.normalize();
+      const cosA = Math.min(1, Math.max(-1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)));
+      const a = Math.acos(cosA);
+      const dirA = dir.clone().applyAxisAngle(axis, a);
+      const dirB = dir.clone().applyAxisAngle(axis, -a);
+      const dirUp = dirA.dot(heading) >= dirB.dot(heading) ? dirA : dirB;
+
+      // бедро: локальный кватернион из rest-направления в нужное
+      const parentQ = L.hip.parent.getWorldQuaternion(new THREE.Quaternion());
+      const wantLocal = dirUp.clone().applyQuaternion(parentQ.clone().invert());
+      L.hip.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(L.restA, wantLocal));
+      L.hip.updateMatrixWorld(true);
+
+      const kneePos = S.clone().addScaledVector(dirUp, l1);
+      const dirLow = T.clone().sub(kneePos).normalize();
+      const parentQ2 = L.knee.parent.getWorldQuaternion(new THREE.Quaternion());
+      const wantLocal2 = dirLow.clone().applyQuaternion(parentQ2.clone().invert());
+      L.knee.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(L.restB, wantLocal2));
+      L.knee.updateMatrixWorld(true);
+
+      // стопа: наклон по нормали рельефа (подошва параллельна земле)
+      const nA = (nrm || upW).clone().normalize();
+      let fwd = moveDir.clone().sub(nA.clone().multiplyScalar(moveDir.dot(nA)));
+      if (fwd.lengthSq() < 1e-5) fwd = heading.clone();
+      fwd.normalize();
+      const rgt = new THREE.Vector3().crossVectors(nA, fwd).normalize();
+      this._tmpM.makeBasis(rgt, nA, fwd);
+      const worldQ = new THREE.Quaternion().setFromRotationMatrix(this._tmpM);
+      const parentQ3 = L.ankle.parent.getWorldQuaternion(new THREE.Quaternion());
+      L.ankle.quaternion.copy(parentQ3.invert().multiply(worldQ));
+      L.ankle.updateMatrixWorld(true);
     }
   }
 

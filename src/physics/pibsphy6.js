@@ -18,13 +18,13 @@ export class PibsPhy6 {
     this.world = world;
   }
 
-  /** Платформа арены. */
-  addPlatform(halfX, halfZ, topY = 0) {
+  /** Платформа арены (x/z — опциональное смещение, для камней). */
+  addPlatform(halfX, halfZ, topY = 0, x = 0, z = 0) {
     const h = 2;
     const body = new CANNON.Body({
       type: CANNON.Body.STATIC,
       shape: new CANNON.Box(new CANNON.Vec3(halfX, h / 2, halfZ)),
-      position: new CANNON.Vec3(0, topY - h / 2, 0),
+      position: new CANNON.Vec3(x, topY - h / 2, z),
     });
     this.world.addBody(body);
     return body;

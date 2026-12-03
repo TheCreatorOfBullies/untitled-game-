@@ -32,7 +32,11 @@ export async function loadDinosaur(entry) {
     byBase.set(base.toLowerCase(), url);
   }
 
-  // 2) перехват любых текстурных запросов → файл из архива
+  // 2) перехват любых текстурных запросов → файл из архива.
+  //    JPOG-MTL часто ссылается на несуществующее имя (.dds), а в зипе лежит
+  //    png с другим именем — тогда берём ЛЮБОЙ картинка-файл из архива.
+  const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'dds'];
+  const zipImages = entries.filter((e) => IMG_EXT.some((x) => e.base.endsWith('.' + x)));
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url) => {
     if (url.startsWith('blob:') || url.startsWith('data:')) return url;
@@ -40,7 +44,15 @@ export async function loadDinosaur(entry) {
     try {
       base = decodeURIComponent(url.split(/[\\/]/).pop().split('?')[0]).toLowerCase();
     } catch { /* ignore */ }
-    return byBase.get(base) || url;
+    const exact = byBase.get(base);
+    if (exact) return exact;
+    if (zipImages.length && IMG_EXT.some((x) => base.endsWith('.' + x))) {
+      // имя не совпало — подменяем на картинку из зипа (уникальную или первую)
+      const alt = zipImages.find((im) => base.split('.')[0].slice(0, 6) &&
+        im.base.includes(base.split('.')[0].slice(0, 6))) || zipImages[0];
+      return alt.url;
+    }
+    return url;
   });
 
   const pick = (ext) =>
