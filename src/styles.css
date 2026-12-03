@@ -527,8 +527,8 @@ button { font-family: inherit; cursor: pointer; }
 .dino-card.v2.selected .card-icon { background: rgba(201,162,39,0.18); }
 .card-name {
   font-family: Georgia, serif; font-weight: 700;
-  font-size: clamp(12px, 1.6vw, 15px); letter-spacing: 0.04em;
-  line-height: 1.15; word-break: break-word;
+  font-size: clamp(10px, 1.3vw, 14px); letter-spacing: 0.03em;
+  line-height: 1.15; white-space: nowrap;
 }
 .card-stats { display: flex; flex-direction: column; gap: 4px; }
 .stat-row { display: grid; grid-template-columns: 34px 1fr 42px; gap: 6px; align-items: center; }

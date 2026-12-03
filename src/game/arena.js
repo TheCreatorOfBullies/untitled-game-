@@ -48,12 +48,12 @@ function makeGroundTexture() {
       let g = 112 + grass * 58 + fine * 22;
       let b = 54 + grass * 34 + fine * 12;
       // грязь — плавные области
-      const dm = Math.max(0, patch - 0.56) * 2.2;
+      const dm = Math.max(0, patch - 0.52) * 2.4;
       if (dm > 0) {
         const t = Math.min(1, dm);
-        r = r * (1 - t) + (112 + grass * 40) * t;
-        g = g * (1 - t) + (86 + grass * 34) * t;
-        b = b * (1 - t) + (58 + grass * 22) * t;
+        r = r * (1 - t) + (104 + grass * 46) * t;
+        g = g * (1 - t) + (76 + grass * 38) * t;
+        b = b * (1 - t) + (50 + grass * 26) * t;
       }
       // сухая трава местами
       const dry = Math.max(0, fbm(n2, u * 0.5 + 11, v * 0.5 + 11, 3) - 0.6) * 2;
@@ -154,8 +154,8 @@ function makeGrassBladeTexture() {
     const x = 10 + Math.random() * (S - 20);
     const h = 90 + Math.random() * 140;
     const sway = (Math.random() - 0.5) * 60;
-    const g = 80 + Math.random() * 80;
-    ctx.strokeStyle = `rgb(${(g * 0.6) | 0},${g + 40},${(g * 0.45) | 0})`;
+    const g = 58 + Math.random() * 60;
+    ctx.strokeStyle = `rgb(${(g * 0.55) | 0},${g + 34},${(g * 0.4) | 0})`;
     ctx.lineWidth = 4 + Math.random() * 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -225,9 +225,9 @@ export function buildArena(scene, phy) {
   phy.addPlatform(R + 4, R + 4, 0);
 
   // свет — яркий день (модели не должны быть чёрными)
-  scene.add(new THREE.HemisphereLight(0xaed4fc, 0x5f7a48, 1.45));
-  scene.add(new THREE.AmbientLight(0xffffff, 0.34));
-  const sun = new THREE.DirectionalLight(0xfff6e4, 2.9);
+  scene.add(new THREE.HemisphereLight(0xaed4fc, 0x5f7a48, 1.05));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.22));
+  const sun = new THREE.DirectionalLight(0xfff6e4, 2.5);
   sun.position.set(80, 120, 55);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -312,21 +312,24 @@ export function buildArena(scene, phy) {
   }
   scene.add(grass);
 
-  // плавные холмы-кругиши (без «конусов»)
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x6d8b52, roughness: 1 });
-  const hillMat2 = new THREE.MeshStandardMaterial({ color: 0x5d7d4a, roughness: 1 });
+  // холмы: покрыты травяной текстурой, низкие и дальние
+  const hillTex = groundTex.clone();
+  hillTex.repeat.set(6, 6);
+  hillTex.needsUpdate = true;
+  const hillMat = new THREE.MeshStandardMaterial({ map: hillTex, roughness: 1 });
+  const hillMat2 = new THREE.MeshStandardMaterial({ map: hillTex, color: 0x9aa98a, roughness: 1 });
   const hills = new THREE.Group();
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + Math.random() * 0.35;
-    const d = i < 6 ? 135 + Math.random() * 70 : 270 + Math.random() * 150;
-    const r = i < 6 ? 34 + Math.random() * 30 : 55 + Math.random() * 70;
-    const h = r * (0.42 + Math.random() * 0.25);
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + Math.random() * 0.35;
+    const d = i < 6 ? 150 + Math.random() * 80 : 280 + Math.random() * 160;
+    const r = i < 6 ? 40 + Math.random() * 36 : 60 + Math.random() * 80;
+    const h = r * (0.30 + Math.random() * 0.18);
     const hill = new THREE.Mesh(
-      new THREE.SphereGeometry(r, 28, 18),
+      new THREE.SphereGeometry(r, 32, 20),
       Math.random() < 0.5 ? hillMat : hillMat2,
     );
     hill.scale.y = h / r;
-    hill.position.set(Math.cos(a) * d, -r * 0.12, Math.sin(a) * d);
+    hill.position.set(Math.cos(a) * d, -r * 0.15, Math.sin(a) * d);
     hill.receiveShadow = true;
     hills.add(hill);
   }

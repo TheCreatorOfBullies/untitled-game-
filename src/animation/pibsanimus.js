@@ -48,7 +48,7 @@ export function autoRig(mesh, sp) {
   const neckZ = cz + L * 0.32;
   const headZ = cz + L * 0.42;
   const headY = quad ? H * 0.70 : H * 0.62;
-  const legTop = quad ? H * 0.55 : H * 0.45;
+  const legTop = quad ? H * 0.62 : H * 0.52;
   const halfW = W / 2;
 
   const bones = {};
@@ -109,11 +109,15 @@ export function autoRig(mesh, sp) {
         ['BR', halfW * 0.55, hipZ, 'hips'],
       ];
   for (const [side, x, z, parent] of legDefs) {
-    const kneeZ = z + (quad ? L * 0.02 : L * 0.05);
-    const ankleZ = z - (quad ? L * 0.03 : L * 0.02);
-    mk2(`leg${side}a`, x, hipY * 0.55, z, parent);
-    mk2(`leg${side}b`, x, hipY * 0.25, kneeZ, `leg${side}a`);
-    mk2(`leg${side}c`, x, H * 0.03, ankleZ, `leg${side}b`);
+    // длинная нога: сокет почти у таза, колено чуть вперёд, щиколотка у земли
+    const sockY = hipY * 0.97;
+    const kneeY = hipY * 0.55;
+    const ankY = H * 0.07;
+    const kneeZ = z + L * (quad ? 0.03 : 0.055);
+    const ankleZ = z - L * 0.015;
+    mk2(`leg${side}a`, x, sockY, z, parent);
+    mk2(`leg${side}b`, x, kneeY, kneeZ, `leg${side}a`);
+    mk2(`leg${side}c`, x, ankY, ankleZ, `leg${side}b`);
     legs[side] = [`leg${side}a`, `leg${side}b`, `leg${side}c`];
   }
 
@@ -638,24 +642,31 @@ export class PibsAnimus {
         const stanceHalf = xMax * 0.6;
         const stride = xMax * 1.7;
 
-        // старт переноса: дрейф достиг предела досягаемости
-        if (!f.swing && speed > 0.6) {
-          const dx = socket.x - f.plant.x;
-          const dz = socket.z - f.plant.z;
-          if (Math.hypot(dx, dz) > xMax * 0.92) {
-            f.swing = true;
-            f.t = 0;
-            f.from = f.plant.clone();
-            // садимся туда, где сокет будет К концу свинга (предсказание)
-            const dur = Math.min(Math.max(stride / (2 * Math.max(speed, 1)), 0.15), 0.5);
-            const goal = socket.clone()
-              .addScaledVector(moveDir, speed * dur * 0.85 + xMax * 0.55)
-              .addScaledVector(rightV, L.side * stanceHalf);
-            const g = groundAt(goal.x, goal.z);
-            goal.y = g.y;
-            f.goal = goal;
-            f.dur = dur;
-          }
+        // дрейф стопы от сокета
+        const ddx = socket.x - f.plant.x;
+        const ddz = socket.z - f.plant.z;
+        const drift = Math.hypot(ddx, ddz);
+        if (drift > xMax * 1.8) {
+          // тело далеко (телепорт, отбрас, повал) — мгновенно переставить стопу,
+          // иначе IK растягивает ногу и калечит модель
+          const g0 = groundAt(socket.x, socket.z);
+          f.plant.set(socket.x, g0.y, socket.z);
+          f.nrm = new THREE.Vector3(g0.nx || 0, g0.ny ?? 1, g0.nz || 0).normalize();
+          f.cur.copy(ankleFrom(f.plant, f.nrm));
+          f.swing = false;
+        } else if (!f.swing && drift > xMax * 0.92) {
+          // старт переноса (работает и на месте — «переступание» для баланса)
+          f.swing = true;
+          f.t = 0;
+          f.from = f.plant.clone();
+          const dur = Math.min(Math.max(stride / (2 * Math.max(speed, 1)), 0.15), 0.5);
+          const goal = socket.clone()
+            .addScaledVector(moveDir, speed * dur * 0.85 + xMax * 0.55)
+            .addScaledVector(rightV, L.side * stanceHalf);
+          const g = groundAt(goal.x, goal.z);
+          goal.y = g.y;
+          f.goal = goal;
+          f.dur = dur;
         }
 
         if (f.swing) {
@@ -688,14 +699,16 @@ export class PibsAnimus {
       }
 
       // ---------- 2-костная IK: сокет → щиколотка ----------
-      const T = (ankleT.isVector3 ? ankleT.clone() : f.cur.clone());
       const S = socket;
-      const toT = T.clone().sub(S);
+      const want = (ankleT && ankleT.isVector3) ? ankleT.clone() : f.cur.clone();
+      const toT = want.clone().sub(S);
       let d = toT.length();
       const dMin = Math.abs(l1 - l2) + 0.03;
       const dMax = (l1 + l2) * 0.97;
       d = Math.min(Math.max(d, dMin), dMax);
-      const dir = toT.normalize();
+      const dir = toT.lengthSq() > 1e-8 ? toT.clone().normalize() : new THREE.Vector3(0, -1, 0);
+      // цель зажимается сферой досягаемости — нога НИКОГДА не растягивается
+      const T = S.clone().addScaledVector(dir, d);
       // ось сгибания: колено ВПЕРЁД (перпендикуляр к направлению и к «вперёд»)
       let axis = new THREE.Vector3().crossVectors(dir, heading);
       if (axis.lengthSq() < 1e-5) axis = new THREE.Vector3().crossVectors(dir, rightV);

@@ -38,7 +38,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 900);
@@ -82,8 +82,8 @@ export class Game {
 
   async start(p1Entry) {
     const p2Entry = randomOpponent(p1Entry);
-    const f1 = await this._spawn(p1Entry, -24, 0, 0, false);
-    const f2 = await this._spawn(p2Entry, 24, 0, 1, true);
+    const f1 = await this._spawn(p1Entry, -16, 0, 0, false);
+    const f2 = await this._spawn(p2Entry, 16, 0, 1, true);
     this.fighters = [f1, f2];
     this.onHUD(this._hud());
   }
@@ -306,15 +306,8 @@ export class Game {
       return;
     }
 
-    // направление на противника (модель лицом к врагу)
     const dx = opp.model.position.x - f.model.position.x;
     const dz = opp.model.position.z - f.model.position.z;
-    const targetAngle = Math.atan2(dx, dz);
-    let da = targetAngle - f.model.rotation.y;
-    while (da > Math.PI) da -= Math.PI * 2;
-    while (da < -Math.PI) da += Math.PI * 2;
-    const turnRate = f.sp.turn;
-    f.model.rotation.y += da * Math.min(1, dt * turnRate);
 
     // движение относительно камеры
     const camDir = new THREE.Vector3();
@@ -328,6 +321,18 @@ export class Game {
     let mvZ = camDir.z * axis.y + camRight.z * axis.x;
     const mvLen = Math.hypot(mvX, mvZ);
     if (mvLen > 1) { mvX /= mvLen; mvZ /= mvLen; }
+    const moving = mvLen > 0.15;
+
+    // КУДА СМОТРИТ МОДЕЛЬ: движемся — по направлению движения (свободно,
+    // без лока); стоим/атакуем/ShiftLock — на противника (автонаводка)
+    const toOpp = Math.atan2(dx, dz);
+    const shiftFace = this.shiftLock && f.side === 0;
+    const targetAngle = (f.atk || shiftFace || !moving) ? toOpp : Math.atan2(mvX, mvZ);
+    let da = targetAngle - f.model.rotation.y;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    const turnRate = f.sp.turn * (moving ? 1 : 0.6);
+    f.model.rotation.y += da * Math.min(1, dt * turnRate);
 
     const b = f.body;
     const locked = f.state === 'latch' || f.state === 'airborne' || f.state === 'tripped';
@@ -798,26 +803,17 @@ export class Game {
   // ================= КАМЕРА =================
   _updateCamera(dt, p1, p2) {
     const p = p1.model.position;
+    // камера ВСЕГДА за спиной модели (направление взгляда модели);
+    // лока на противнике нет — модель сама смотрит по движению/в бою
     const fwd = new THREE.Vector3(
-      p2.model.position.x - p.x, 0, p2.model.position.z - p.z,
+      Math.sin(p1.model.rotation.y), 0, Math.cos(p1.model.rotation.y),
     );
-    if (fwd.lengthSq() < 0.001) fwd.set(1, 0, 0);
-    fwd.normalize();
-
-    // направление «за спиной»: ShiftLock — строго за спиной (к врагу),
-    // иначе — по скорости движения (без закрепления на противнике)
-    let dir;
-    if (this.shiftLock) {
-      dir = fwd.clone();
-    } else {
-      const v = new THREE.Vector3(p1.body.velocity.x, 0, p1.body.velocity.z);
-      dir = v.lengthSq() > 4 ? v.normalize() : this._camDir.clone();
-    }
-    this._camDir.lerp(dir, Math.min(1, dt * 4)).normalize();
+    const dir = fwd;
+    this._camDir.lerp(dir, Math.min(1, dt * 5)).normalize();
 
     const L = p1.sp.length;
-    const dist = Math.max(13, Math.min(36, 5 + L * 1.75));
-    const h = 3 + L * 0.55;
+    const dist = Math.max(9, Math.min(22, 3 + L * 1.15));
+    const h = Math.min(11, 2 + L * 0.42);
     const camTarget = new THREE.Vector3(
       p.x - this._camDir.x * dist,
       p.y + h,

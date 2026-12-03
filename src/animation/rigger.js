@@ -71,6 +71,11 @@ export function prepareModel(loaded, sp) {
       // MTL-Kd часто тёмный/чёрный — при наличии текстуры цвет должен быть белым,
       // иначе color × map = чёрная модель
       if (m.map && m.color) m.color.set(0xffffff);
+      // лёгкая подсветка по текстуре — тёмные JPOG-текстуры не «сгорают» в чёрное
+      if (m.map && 'emissive' in m) {
+        m.emissiveMap = m.map;
+        m.emissive.set(0x4a4a4a);
+      }
       if ('metalness' in m) m.metalness = 0;
       if ('roughness' in m) m.roughness = 0.92;
       if ('shininess' in m) m.shininess = 18;
