@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * пока в папку dinosaurs/ не положены зипы. Имеет те же кости,
  * что и настоящая модель: head/jaw/neck/spine/tail/4 лапы.
  */
-export function buildPlaceholder(color = 0xff6a3d) {
+export function buildPlaceholder(color = 0xa0703f) {
   const model = new THREE.Group();
   const inner = new THREE.Group();
   model.add(inner);

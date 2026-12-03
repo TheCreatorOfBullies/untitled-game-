@@ -26,8 +26,8 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b0a12);
-    this.scene.fog = new THREE.Fog(0x0b0a12, 45, 130);
+    this.scene.background = new THREE.Color(0x14100c);
+    this.scene.fog = new THREE.Fog(0x14100c, 45, 130);
     this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 300);
 
     this.world = createWorld();
@@ -60,8 +60,8 @@ export class Game {
 
   async start(p1Entry) {
     const p2Entry = randomOpponent(p1Entry);
-    const f1 = await this._spawn(p1Entry, -5.5, 0, 0xff6a3d, 0, false);
-    const f2 = await this._spawn(p2Entry, 5.5, 0, 0x5ab6ff, 1, true);
+    const f1 = await this._spawn(p1Entry, -5.5, 0, 0xa0703f, 0, false);
+    const f2 = await this._spawn(p2Entry, 5.5, 0, 0x5f6b52, 1, true);
     this.fighters = [f1, f2];
     this.onHUD(this._hud());
   }

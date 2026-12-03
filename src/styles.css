@@ -1,10 +1,26 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* ============ СТРОГИЙ ДОИСТОРИЧЕСКИЙ СТИЛЬ ============
+   земля · камень · кость · охра · факельный свет          */
+:root {
+  --bg: #14100c;
+  --bg-warm: #1c1610;
+  --stone: #241c14;
+  --stone-hi: #2e251a;
+  --line: #554636;
+  --line-soft: #3a3024;
+  --bone: #e6dbc4;
+  --bone-dim: #a3947c;
+  --ochre: #c9a227;
+  --clay: #a8683a;
+  --blood: #a63c2e;
+}
+
 html, body, #root {
   height: 100%;
   overflow: hidden;
-  background: #0b0a12;
-  color: #eee8ff;
+  background: var(--bg);
+  color: var(--bone);
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   -webkit-user-select: none;
   user-select: none;
@@ -27,31 +43,33 @@ button { font-family: inherit; cursor: pointer; }
 .main-menu {
   align-items: center;
   justify-content: center;
-  gap: 48px;
+  gap: 46px;
   background:
-    radial-gradient(ellipse at 50% 120%, #2a1440 0%, transparent 60%),
-    radial-gradient(ellipse at 50% -20%, #14284a 0%, transparent 55%),
-    #0b0a12;
+    radial-gradient(ellipse at 50% 135%, #332416 0%, transparent 55%),
+    radial-gradient(ellipse at 50% -35%, #1e1a15 0%, transparent 50%),
+    var(--bg);
 }
 
 .title-block { text-align: center; }
 
 .title {
-  font-size: clamp(44px, 9vw, 96px);
+  font-size: clamp(42px, 8.5vw, 92px);
   font-weight: 900;
-  letter-spacing: 0.12em;
-  background: linear-gradient(180deg, #ffd27a, #ff6a3d 60%, #c22a5a);
+  letter-spacing: 0.14em;
+  font-family: Georgia, 'Times New Roman', serif;
+  background: linear-gradient(180deg, #efe4c8 0%, #c9a227 55%, #7c4526 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 4px 24px rgba(255, 106, 61, 0.35));
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.85));
 }
 
 .subtitle {
-  margin-top: 10px;
-  font-size: clamp(11px, 1.6vw, 15px);
-  letter-spacing: 0.35em;
-  color: #9a8fc0;
+  margin-top: 12px;
+  font-size: clamp(10px, 1.5vw, 14px);
+  letter-spacing: 0.34em;
+  color: var(--bone-dim);
+  text-transform: uppercase;
 }
 
 .menu-actions { display: flex; flex-direction: column; gap: 14px; width: min(340px, 80vw); }
@@ -61,33 +79,35 @@ button { font-family: inherit; cursor: pointer; }
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px 22px;
-  border-radius: 14px;
-  border: 1px solid #4a3f70;
-  background: #1a1530;
-  color: #eee8ff;
+  padding: 13px 22px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--stone-hi), var(--stone));
+  color: var(--bone);
   font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  transition: transform 0.12s, background 0.12s, border-color 0.12s;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.08), 0 3px 10px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
 }
-.menu-btn:hover { background: #241c42; border-color: #7a68c0; }
+.menu-btn:hover { border-color: var(--ochre); background: linear-gradient(180deg, #362b1e, #241c14); }
 .menu-btn:active { transform: scale(0.97); }
-.menu-btn.big { padding: 16px 26px; font-size: 18px; }
+.menu-btn.big { padding: 16px 26px; font-size: 17px; }
 .menu-btn.primary {
-  background: linear-gradient(180deg, #ff8a4a, #e0492f);
-  border-color: #ffb27a;
-  color: #1a0a06;
-  box-shadow: 0 6px 24px rgba(255, 106, 61, 0.35);
+  background: linear-gradient(180deg, #b5743d, #7c4526);
+  border-color: #c9a227;
+  color: #f7eedd;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.25), 0 4px 14px rgba(0, 0, 0, 0.5);
 }
-.menu-btn.primary:hover { background: linear-gradient(180deg, #ffa06a, #f25a3c); }
+.menu-btn.primary:hover { background: linear-gradient(180deg, #c8834a, #8a5030); }
 .menu-btn:disabled { opacity: 0.4; pointer-events: none; }
 
 /* ================= ВЫБОР ДИНОЗАВРА ================= */
 .select-screen {
   background:
-    radial-gradient(ellipse at 50% 130%, #241040 0%, transparent 60%),
-    #0b0a12;
+    radial-gradient(ellipse at 50% 135%, #2c2013 0%, transparent 55%),
+    var(--bg);
 }
 
 .select-head {
@@ -95,12 +115,14 @@ button { font-family: inherit; cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
-  border-bottom: 1px solid #2a2344;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(20, 16, 12, 0.85);
 }
 .select-head h1 {
-  font-size: clamp(16px, 3vw, 26px);
-  letter-spacing: 0.18em;
-  color: #ffd27a;
+  font-size: clamp(15px, 2.6vw, 24px);
+  letter-spacing: 0.22em;
+  color: var(--ochre);
+  font-family: Georgia, 'Times New Roman', serif;
 }
 .head-spacer { width: 44px; }
 
@@ -110,12 +132,12 @@ button { font-family: inherit; cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
-  border: 1px solid #4a3f70;
-  background: #1a1530;
-  color: #eee8ff;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--stone);
+  color: var(--bone);
 }
-.icon-btn:hover { background: #241c42; }
+.icon-btn:hover { border-color: var(--ochre); }
 
 .cards {
   flex: 1;
@@ -128,45 +150,57 @@ button { font-family: inherit; cursor: pointer; }
   overflow-y: auto;
 }
 
+/* карточки — каменные плиты */
 .dino-card {
   width: min(200px, 42vw);
   padding: 22px 14px 18px;
-  border-radius: 18px;
-  border: 2px solid #3a3158;
-  background: linear-gradient(180deg, #181230, #120e22);
-  color: #eee8ff;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 240, 210, 0.02) 0 2px, transparent 2px 7px),
+    linear-gradient(180deg, var(--stone-hi), #1a150f);
+  color: var(--bone);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.07), 0 4px 12px rgba(0, 0, 0, 0.45);
   transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
-.dino-card:hover { transform: translateY(-4px); border-color: #7a68c0; }
+.dino-card:hover { transform: translateY(-4px); border-color: #8a7454; }
 .dino-card.selected {
-  border-color: #ff8a4a;
-  box-shadow: 0 0 0 3px rgba(255, 138, 74, 0.25), 0 10px 30px rgba(255, 106, 61, 0.25);
+  border-color: var(--ochre);
+  box-shadow: inset 0 0 0 2px rgba(201, 162, 39, 0.3), 0 8px 20px rgba(0, 0, 0, 0.55);
   transform: translateY(-4px);
 }
 .card-icon {
   width: 74px; height: 74px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(circle at 35% 30%, #3a2c60, #1c1538);
-  color: #ffd27a;
+  background: radial-gradient(circle at 35% 30%, #45392a, #221b14);
+  border: 1px solid var(--line);
+  color: var(--ochre);
 }
-.card-name { font-weight: 800; font-size: 15px; letter-spacing: 0.06em; text-align: center; }
-.card-note { font-size: 11px; color: #8a7fb8; text-align: center; }
+.card-name {
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.card-note { font-size: 11px; color: var(--bone-dim); text-align: center; }
 
 .select-foot {
   padding: 16px;
   display: flex;
   justify-content: center;
-  border-top: 1px solid #2a2344;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(20, 16, 12, 0.85);
 }
 .select-foot .menu-btn { width: min(340px, 80vw); }
 
 /* ================= БОЙ ================= */
-.fight-screen { background: #000; }
+.fight-screen { background: #0d0a08; }
 .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; }
@@ -179,26 +213,35 @@ button { font-family: inherit; cursor: pointer; }
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
+  background: linear-gradient(180deg, rgba(13, 10, 8, 0.9), transparent);
 }
 .hp-side { flex: 1; }
 .hp-side.right { text-align: right; }
 .hp-name {
-  font-size: clamp(12px, 2vw, 16px);
+  display: inline-block;
+  font-size: clamp(11px, 1.8vw, 15px);
   font-weight: 800;
-  letter-spacing: 0.12em;
-  text-shadow: 0 2px 8px #000;
-  margin-bottom: 5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--bone);
+  background: rgba(20, 16, 12, 0.8);
+  border: 1px solid var(--line-soft);
+  padding: 3px 10px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  text-shadow: 0 2px 4px #000;
 }
 .hp-bar {
-  height: 16px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  height: 15px;
+  border-radius: 4px;
+  background: #0d0a08;
+  border: 1px solid var(--line);
   overflow: hidden;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7);
 }
 .hp-fill { height: 100%; transition: width 0.2s; }
-.hp-fill.p1 { background: linear-gradient(90deg, #ffb347, #ff5a2a); }
-.hp-fill.p2 { background: linear-gradient(90deg, #4aa3ff, #7a5aff); }
+.hp-fill.p1 { background: linear-gradient(180deg, #c14a38, #7c2418); }
+.hp-fill.p2 { background: linear-gradient(180deg, #d2a83c, #8a6a1e); }
 .hud-mid { display: flex; gap: 8px; }
 
 .key-hint {
@@ -206,7 +249,8 @@ button { font-family: inherit; cursor: pointer; }
   bottom: 6px; left: 0; right: 0;
   text-align: center;
   font-size: 11px;
-  color: rgba(238, 232, 255, 0.55);
+  letter-spacing: 0.06em;
+  color: rgba(163, 148, 124, 0.75);
   text-shadow: 0 1px 4px #000;
   pointer-events: none;
 }
@@ -215,7 +259,7 @@ button { font-family: inherit; cursor: pointer; }
 .overlay {
   position: absolute;
   inset: 0;
-  background: rgba(5, 4, 10, 0.72);
+  background: rgba(10, 8, 6, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -223,27 +267,30 @@ button { font-family: inherit; cursor: pointer; }
   pointer-events: auto;
 }
 .panel {
-  background: #141026;
-  border: 1px solid #4a3f70;
-  border-radius: 20px;
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 240, 210, 0.02) 0 2px, transparent 2px 8px),
+    linear-gradient(180deg, #241c14, #191309);
+  border: 1px solid var(--line);
+  border-radius: 14px;
   padding: 28px 30px;
   width: min(380px, 86vw);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.08), 0 24px 60px rgba(0, 0, 0, 0.7);
 }
 .panel h2 {
   text-align: center;
-  letter-spacing: 0.14em;
-  color: #ffd27a;
+  letter-spacing: 0.16em;
+  color: var(--ochre);
+  font-family: Georgia, 'Times New Roman', serif;
   margin-bottom: 6px;
 }
 .win-title { display: flex; align-items: center; justify-content: center; gap: 10px; }
-.win-sub { text-align: center; color: #9a8fc0; margin-bottom: 8px; }
-.info-text { font-size: 14px; color: #c9c0ea; line-height: 1.5; }
-.info-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #c9c0ea; }
-.info-list b { color: #ffd27a; }
+.win-sub { text-align: center; color: var(--bone-dim); margin-bottom: 8px; }
+.info-text { font-size: 14px; color: #cfc3a8; line-height: 1.5; }
+.info-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: #cfc3a8; }
+.info-list b { color: var(--ochre); }
 
 /* ================= УПРАВЛЕНИЕ ================= */
 .controls {
@@ -258,13 +305,15 @@ button { font-family: inherit; cursor: pointer; }
 }
 .controls > * { pointer-events: auto; }
 
+/* джойстик — каменный круг */
 .joystick {
   position: relative;
   width: clamp(110px, 22vw, 150px);
   height: clamp(110px, 22vw, 150px);
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 45%, rgba(90, 80, 140, 0.35), rgba(20, 16, 40, 0.55));
-  border: 2px solid rgba(180, 160, 255, 0.35);
+  background: radial-gradient(circle at 50% 42%, rgba(70, 58, 42, 0.55), rgba(24, 19, 13, 0.7));
+  border: 2px solid #6a5a44;
+  box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.55);
   touch-action: none;
 }
 .joy-knob {
@@ -273,12 +322,13 @@ button { font-family: inherit; cursor: pointer; }
   width: 46%; height: 46%;
   margin: -23% 0 0 -23%;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #b9a8ff, #5a48a8);
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle at 35% 30%, #c3b090, #6a5a44);
+  border: 2px solid rgba(30, 24, 16, 0.7);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
 }
 
+/* 4 кнопки — костяные глифы на камне */
 .pad {
   position: relative;
   width: clamp(170px, 34vw, 230px);
@@ -289,28 +339,29 @@ button { font-family: inherit; cursor: pointer; }
   width: clamp(56px, 11vw, 72px);
   height: clamp(56px, 11vw, 72px);
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(18, 14, 36, 0.72);
-  color: #fff;
+  border: 2px solid #6a5a44;
+  background: rgba(26, 21, 15, 0.8);
+  color: var(--bone);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
   touch-action: none;
   transition: transform 0.08s, background 0.08s;
 }
 .pad-btn .glyph { font-size: clamp(18px, 3.4vw, 24px); line-height: 1; font-weight: 700; }
-.pad-label { font-size: 9px; letter-spacing: 0.05em; opacity: 0.75; }
-.pad-btn.held, .pad-btn:active { transform: scale(0.92); background: rgba(90, 70, 160, 0.85); }
+.pad-label { font-size: 9px; letter-spacing: 0.06em; opacity: 0.8; text-transform: uppercase; }
+.pad-btn.held, .pad-btn:active { transform: scale(0.92); background: rgba(80, 62, 38, 0.9); }
 
-.pad-btn.top    { top: 0;    left: 50%; margin-left: calc(clamp(56px, 11vw, 72px) / -2); border-color: #7dff9a; color: #7dff9a; }
-.pad-btn.bottom { bottom: 0; left: 50%; margin-left: calc(clamp(56px, 11vw, 72px) / -2); border-color: #7ab8ff; color: #7ab8ff; }
-.pad-btn.left   { left: 0;   top: 50%;  margin-top: calc(clamp(56px, 11vw, 72px) / -2); border-color: #ff9ad8; color: #ff9ad8; }
-.pad-btn.right  { right: 0;  top: 50%;  margin-top: calc(clamp(56px, 11vw, 72px) / -2); border-color: #ffd27a; color: #ffd27a; }
+.pad-btn.top    { top: 0;    left: 50%; margin-left: calc(clamp(56px, 11vw, 72px) / -2); border-color: #9db877; color: #b8d194; }
+.pad-btn.bottom { bottom: 0; left: 50%; margin-left: calc(clamp(56px, 11vw, 72px) / -2); border-color: #8fa8b8; color: #a9c0cf; }
+.pad-btn.left   { left: 0;   top: 50%;  margin-top: calc(clamp(56px, 11vw, 72px) / -2); border-color: #c98f8f; color: #dba3a3; }
+.pad-btn.right  { right: 0;  top: 50%;  margin-top: calc(clamp(56px, 11vw, 72px) / -2); border-color: #d2b06a; color: #e3c788; }
 
-/* десктоп: клавиатура важнее — чуточку меньше */
+/* десктоп */
 @media (hover: hover) and (min-width: 900px) {
-  .joystick { opacity: 0.55; }
-  .pad { opacity: 0.75; }
+  .joystick { opacity: 0.6; }
+  .pad { opacity: 0.8; }
 }
