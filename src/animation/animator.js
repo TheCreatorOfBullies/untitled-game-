@@ -14,7 +14,15 @@ const CLIP_HINTS = {
  */
 export class Animator {
   constructor({ inner, bones, clips }) {
+    this.inner = inner;
     this.bones = bones;
+    // статичные модели (OBJ/DAE без рига) анимируем «всем телом»
+    this.hasBones = bones && Object.keys(bones).length >= 3;
+    this.bodyRest = {
+      p: inner.position.clone(),
+      r: inner.rotation.clone(),
+      s: inner.scale.clone(),
+    };
     this.proc = makeProcedural(bones);
     this.mixer = null;
     this.actions = {};
@@ -85,6 +93,17 @@ export class Animator {
     if (this._attackClipUntil > 0) this._attackClipUntil -= dt;
     if (this.mixer) this.mixer.update(dt);
 
+    // время оверлея (атаки) — общее для обоих режимов
+    if (this.overlay) {
+      this.overlay.t += dt;
+      if (this.overlay.t >= this.overlay.dur) this.overlay = null;
+    }
+
+    if (!this.hasBones) {
+      this._wholeBody();
+      return;
+    }
+
     // процедурный слой — только для состояний без клипа
     this.proc.restore();
     const moving = speed > 0.3;
@@ -98,10 +117,56 @@ export class Animator {
     }
 
     if (this.overlay) {
-      this.overlay.t += dt;
       const t01 = Math.min(1, this.overlay.t / this.overlay.dur);
       this.proc[this.overlay.kind]?.(t01);
-      if (t01 >= 1) this.overlay = null;
     }
+  }
+
+  /**
+   * Анимация статичной модели «всем телом»: дыхание, шаг (качание),
+   * рывок при укусе, крен при ударе хвостом, задир при рыке.
+   * Смещения накладываются на rest-позу inner (модель группы не трогаем —
+   * её позиционирует физика).
+   */
+  _wholeBody() {
+    const t = this.phase;
+    const r = this.bodyRest;
+    const spd = Math.min(1, this.speed / 7);
+
+    let y = Math.sin(t * 1.5) * 0.035;      // дыхание
+    let pitch = Math.sin(t * 1.5 + 0.6) * 0.02;
+    let yaw = 0;
+    let z = 0;
+    let roll = 0;
+
+    if (this.speed > 0.3) {
+      const g = Math.sin(t * 6.5);          // походка
+      y = Math.abs(g) * 0.1 * spd;
+      pitch = g * 0.08 * spd;
+      yaw = Math.sin(t * 3.25) * 0.08 * spd;
+      roll = Math.sin(t * 3.25) * 0.05 * spd;
+    }
+
+    if (this.state === 'hit') {
+      yaw += Math.sin(t * 31) * 0.09;       // дёрганье от урона
+      pitch += Math.sin(t * 27) * 0.05;
+    }
+
+    if (this.overlay) {
+      const w = Math.sin(Math.min(1, this.overlay.t / this.overlay.dur) * Math.PI);
+      if (this.overlay.kind === 'bite') {
+        z = w * 0.5;                        // рывок вперёд (лупанье)
+        pitch += w * 0.22;                  // голова вниз на хватке
+      } else if (this.overlay.kind === 'swipe') {
+        yaw += w * 0.6;                     // разворот корпуса — хвост
+        roll += w * 0.12;
+      } else if (this.overlay.kind === 'roar') {
+        pitch -= w * 0.4;                   // задира голову
+        y += w * 0.14;
+      }
+    }
+
+    this.inner.position.set(r.p.x, r.p.y + y, r.p.z + z);
+    this.inner.rotation.set(r.r.x + pitch, r.r.y + yaw, r.r.z + roll);
   }
 }

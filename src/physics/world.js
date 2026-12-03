@@ -5,6 +5,9 @@ export function createWorld() {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -30, 0) });
   world.broadphase = new CANNON.SAPBroadphase(world);
   world.allowSleep = false;
+  // горизонталь управляется кодом полностью — трение земли гасит скорость
+  world.defaultContactMaterial.friction = 0;
+  world.defaultContactMaterial.restitution = 0;
   return world;
 }
 

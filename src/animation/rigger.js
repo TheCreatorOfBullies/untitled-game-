@@ -102,5 +102,8 @@ export function prepareModel(loaded) {
   if (isFinite(box2.min.y)) inner.position.y -= box2.min.y;
 
   const bones = mapBones(inner);
+  inner.traverse((o) => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
   return { model, inner, bones, clips: loaded.animations || [] };
 }

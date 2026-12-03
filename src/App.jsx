@@ -29,6 +29,7 @@ function Fight({ entry, onExit, onRematch }) {
       onEnd: () => {},
     });
     gameRef.current = g;
+    window.__game = g;
     g.start(entry).catch((e) => console.error('start failed', e));
 
     const applyKeys = () => {
@@ -70,6 +71,7 @@ function Fight({ entry, onExit, onRematch }) {
       window.removeEventListener('keyup', up);
       g.dispose();
       gameRef.current = null;
+      if (window.__game === g) window.__game = null;
     };
     // Fight монтируется заново при каждом matchKey — здесь одно создание Game
   }, [entry]);
