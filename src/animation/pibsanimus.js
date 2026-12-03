@@ -320,19 +320,20 @@ export class PibsAnimus {
       this._set(chain[1], Math.max(0, -s2) * amp * 1.4, 0, 0);
       this._set(chain[2], Math.max(0, s2) * amp * 0.5, 0, 0);
     });
-    // корпус (без сильного вертикального «качания» — ноги держит IK)
-    this._pos('hips', 0, Math.abs(Math.sin(t * freq)) * amp * 0.02 * this.rig.dims.H, 0);
-    this._set('spine1', Math.sin(t * freq * 2) * 0.03, Math.sin(t * freq) * 0.05, 0);
-    this._set('neck1', -0.05 + Math.sin(t * freq) * 0.04, 0, 0);
-    this._set('head', Math.sin(t * freq + 1) * 0.05, Math.sin(t * freq * 0.5) * 0.08, 0);
+    // корпус: заметное покачивание и поворот плеч — динозавр «живой»
+    this._pos('hips', 0, Math.abs(Math.sin(t * freq)) * amp * 0.045 * this.rig.dims.H, 0);
+    this._set('spine1', Math.sin(t * freq * 2) * 0.06, Math.sin(t * freq) * 0.09, 0);
+    this._set('spine2', Math.sin(t * freq * 2 + 0.7) * 0.04, Math.sin(t * freq + 0.5) * 0.05, 0);
+    this._set('neck1', -0.07 + Math.sin(t * freq) * 0.07, Math.sin(t * freq * 0.5) * 0.05, 0);
+    this._set('head', Math.sin(t * freq + 1) * 0.08, Math.sin(t * freq * 0.5) * 0.13, 0);
     // руки прижаты (не тянутся к земле)
     for (const chain of Object.values(this.arms)) {
       this._set(chain[0], 0.3, 0, 0);
       this._set(chain[1], -0.6, 0, 0);
     }
-    // хвост — цель для пружины PibsPhy6
+    // хвост — цель для пружины PibsPhy6 (шире замах на бегу)
     for (let i = 0; i < this.tailN; i++) {
-      this.tailTarget[i] = Math.sin(t * freq * 0.8 - i * 0.55) * 0.09 * (1 + this.sp.tail.whip * 0.4);
+      this.tailTarget[i] = Math.sin(t * freq * 0.8 - i * 0.55) * 0.13 * (1 + this.sp.tail.whip * 0.4);
     }
   }
 
@@ -361,6 +362,22 @@ export class PibsAnimus {
     for (const [name, L] of Object.entries(this.legsIK)) {
       const w = Math.sin(t * 1.1 + (L.side > 0 ? 0 : Math.PI) + (L.front ? 0.4 : 0)) * 0.5 + 0.5;
       L.weight = w; // для смещения сокета вниз при переносе веса
+    }
+  }
+
+  /** Отбрасываемый удар: рывок корпуса назад, шея дёргается, пасть открывается. */
+  _flinch(t01) {
+    const k = Math.pow(Math.max(0, 1 - t01), 1.6);
+    const snap = Math.sin(Math.min(1, t01 * 3.2) * Math.PI) * (1 - t01);
+    this._set('spine1', -0.20 * k - 0.06 * snap, 0.05 * k, 0);
+    this._set('spine2', -0.14 * k, 0, 0);
+    this._set('neck1', -0.26 * k, 0.10 * k, 0);
+    this._set('neck2', -0.16 * k, -0.08 * k, 0);
+    this._set('head', -0.12 * k, 0.12 * k * Math.sin(t01 * 22), 0);
+    this._set('jaw', 0.55 * k, 0, 0);
+    this._pos('hips', 0, -this.rig.dims.H * 0.035 * k, 0);
+    for (let i = 0; i < this.tailN; i++) {
+      this.tailTarget[i] = Math.sin(t01 * 18 - i * 0.7) * 0.14 * k;
     }
   }
 
@@ -529,10 +546,11 @@ export class PibsAnimus {
       else if (k === 'swipe') this._swipe(t01);
       else if (k === 'roar') this._roar(t01);
       else if (k === 'jump') this._jump(t01);
+      else if (k === 'flinch') this._flinch(t01);
       else this._idle(this.phase);
     } else if (speed > 0.4) {
       const run = speed > this.sp.speed * 0.7;
-      this._gait(this.phase, run ? 0.85 : 0.55, run ? 9 : 6.5);
+      this._gait(this.phase, run ? 0.95 : 0.6, run ? 9.5 : 7);
     } else {
       this._idle(this.phase);
     }

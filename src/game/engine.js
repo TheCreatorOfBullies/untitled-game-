@@ -169,6 +169,14 @@ export class Game {
     const [p1, p2] = this.fighters;
     if (!p1 || !p2) { this.renderer.render(this.scene, this.camera); return; }
 
+    // hitstop: кадр-заморозка на попадании — «вес» удара
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      this._updateCamera(dt * 0.1, p1, p2);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     // фазы по НАСТОЯЩЕМУ времени (dt физики ограничен для стабильности,
     // но на слабых устройствах кадры редкие — интро не должно растягиваться)
     this.phaseT += rawDt;
@@ -331,17 +339,19 @@ export class Game {
     let da = targetAngle - f.model.rotation.y;
     while (da > Math.PI) da -= Math.PI * 2;
     while (da < -Math.PI) da += Math.PI * 2;
-    const turnRate = f.sp.turn * (moving ? 1 : 0.6);
+    const turnRate = f.sp.turn * (moving ? 1.5 : 0.8);
     f.model.rotation.y += da * Math.min(1, dt * turnRate);
 
     const b = f.body;
     const locked = f.state === 'latch' || f.state === 'airborne' || f.state === 'tripped';
     if (!locked) {
       // плавный разгон и инерция при остановке (никаких рывков)
-      const wantX = mvX * f.sp.speed;
-      const wantZ = mvZ * f.sp.speed;
+      // в атаке «вгрызаемся» в шаг (не скользим на кусок), при отбросе — спад контроля
+      const ctrl = (f.atk ? 0.45 : 1) * (f.hitT > 0 ? 0.55 : 1);
+      const wantX = mvX * f.sp.speed * ctrl;
+      const wantZ = mvZ * f.sp.speed * ctrl;
       const moving = Math.hypot(mvX, mvZ) > 0.05;
-      const rate = moving ? 2.7 : 1.45;   // торможение мягче разгона
+      const rate = moving ? 3.4 : 2.1;    // отзывчиво, но с инерцией
       const k = 1 - Math.exp(-dt * rate);
       b.velocity.x += (wantX - b.velocity.x) * k;
       b.velocity.z += (wantZ - b.velocity.z) * k;
@@ -457,8 +467,12 @@ export class Game {
         }
         this.prevBtn[kind + f.side] = down;
       }
-    } else if (axis.autoAttack) {
-      if (f.cds.bite <= 0 && !f.atk && f.hitT <= 0) this._startAttack(f, 'bite');
+    } else if (axis.autoAttack || axis.autoSwipe) {
+      if (axis.autoSwipe && f.cds.swipe <= 0 && !f.atk && f.hitT <= 0) {
+        this._startAttack(f, 'swipe');
+      } else if (f.cds.bite <= 0 && !f.atk && f.hitT <= 0) {
+        this._startAttack(f, 'bite');
+      }
     }
 
     if (f.atk) {
@@ -468,6 +482,7 @@ export class Game {
         f.atk.hitDone = true;
         f.atk.active = true;
       }
+      if (f.atk.active && f.atk.t > spec.activeAt + 0.14) f.atk.active = false;
       if (f.atk.t >= spec.dur) f.atk = null;
     }
 
@@ -493,6 +508,19 @@ export class Game {
     f.anim.setState(state);
 
     if (f.landCrouch > 0) f.landCrouch = Math.max(0, f.landCrouch - dt * 2.4);
+
+    // вспышка при попадании (жертва «горит» красным долю секунды)
+    if (f.flashT > 0) {
+      f.flashT -= dt;
+      const k = Math.max(0, f.flashT / 0.16);
+      f.model.traverse((m) => {
+        if (!m.isMesh || !m.material || !m.material.emissive) return;
+        const mat = m.material;
+        if (!mat.userData._baseEm) mat.userData._baseEm = mat.emissive.clone();
+        if (k > 0) mat.emissive.setRGB(0.85 * k, 0.22 * k, 0.1 * k);
+        else mat.emissive.copy(mat.userData._baseEm);
+      });
+    }
 
     // окружение для физических ног (IK по рельефу)
     const heading = new THREE.Vector3(
@@ -548,6 +576,12 @@ export class Game {
     f.cds[kind] = spec.cd;
     f.atk = { kind, t: 0, hitDone: false, active: false };
     f.anim.playOverlay(kind === 'bite' ? 'bite' : kind, spec.dur);
+    // рывок вперёд при выпаде — атака «идёт телом», а не на месте
+    if (kind !== 'roar' && f.grounded && f.state !== 'downed') {
+      const fx = Math.sin(f.model.rotation.y);
+      const fz = Math.cos(f.model.rotation.y);
+      this.phy.muscleLunge(f.body, fx, fz, f.sp.speed * (kind === 'swipe' ? 0.5 : 0.38));
+    }
   }
 
   _resolve(att, vic) {
@@ -582,9 +616,16 @@ export class Game {
     }
 
     vic.hp = Math.max(0, vic.hp - spec.dmg);
-    vic.hitT = 0.28;
+    vic.hitT = 0.34;
     this.phy.knockback(vic.body, nx, nz, spec.kb, att.atk.kind === 'roar' ? 3 : 0);
     this._wound(att, vic, att.atk.kind === 'swipe' ? 'scratch' : 'bite');
+
+    // ---- «вес» удара: заморозка кадра, тряска камеры, вспышка, флеш модели ----
+    const heavy = spec.dmg >= 16;
+    this.hitStop = Math.max(this.hitStop || 0, heavy ? 0.09 : 0.055);
+    this.shake = Math.max(this.shake || 0, heavy ? 0.95 : 0.55);
+    vic.flashT = 0.16;
+    vic.anim.playOverlay('flinch', 0.3);
 
     // ---- повал боковым ударом ----
     if (att.sp.knockdown && att.atk.kind === 'swipe' && vic.state !== 'downed' &&
@@ -676,39 +717,55 @@ export class Game {
     const aggr = f.sp.aiAggression;
 
     if (ai.t <= 0) {
-      ai.t = 0.55 + Math.random() * 0.75;
+      ai.t = 0.5 + Math.random() * 0.6;
       const r = Math.random();
 
       const L = f.sp.length;
-      const contact = ((f.half.x + f.half.z) + (opp.half.x + opp.half.z)) * 0.5;
+      const biteR = this._spec(f, 'bite', opp).range;
+      const swipeR = this._spec(f, 'swipe', opp).range;
+      const hpF = f.hp / f.maxhp;
+      const hpO = opp.hp / opp.maxhp;
       ai.jumpOne = false;
+      ai.autoSwipe = false;
       ai.dodgeSide = Math.random() < 0.5 ? 1 : -1;
+
       if (opp.state === 'downed') {
-        ai.mode = dist > contact + L * 0.4 ? 'stalk' : 'finish';
-      } else if (opp.atk && dist < this._spec(f, 'bite', opp).range * 1.3 && r < 0.55) {
+        // добиваем поваленного — заходим и бьём
+        ai.mode = dist > biteR * 0.75 ? 'stalk' : 'finish';
+        if (dist <= swipeR * 0.95 && f.cds.swipe <= 0 && r < 0.7) ai.autoSwipe = true;
+      } else if (opp.atk && dist < biteR * 1.3 && r < 0.5 + aggr * 0.2) {
         ai.mode = 'dodge';           // уклон от готовящегося выпада
-        ai.t = 0.5;
-      } else if (dist < contact * 1.08 && !f.atk) {
-        ai.mode = 'retreat';         // не липнем — даём пространство
-        ai.t = 0.7;
-      } else if (dist > L * 5) {
-        ai.mode = 'stalk';
-      } else if (dist > L * 1.8) {
-        // издалека: ходит, останавливается осмотреться, изредка финт
-        ai.mode = r < 0.5 ? 'stalk' : r < 0.74 ? 'observe' : 'feint';
-        if (ai.mode === 'feint') { ai.phase = 0; ai.t = 1.1; }
-      } else if (dist > contact + L * 0.35) {
-        // средняя дистанция: круги + готовность к выпаду
-        ai.mode = r < 0.4 ? 'circle' : r < 0.68 ? 'stalk' : 'commit';
-        if (ai.mode === 'commit') ai.t = 1.4;
+        ai.t = 0.4;
+      } else if (hpF < 0.2 && hpO > 0.5 && r < 0.55) {
+        ai.mode = 'retreat';         // отступаем, только когда реально опасно
+        ai.t = 0.8;
+      } else if (dist <= biteR * 0.95) {
+        // В ЗОНЕ: давим — атака или смещение, а не трусость
+        if (f.cds.bite <= 0.25) {
+          ai.mode = 'commit';
+          ai.t = 1.6;
+        } else {
+          ai.mode = 'reposition';    // боком перестраиваемся, пока кд
+          ai.t = 0.7;
+        }
+        if (dist <= swipeR * 0.95 && f.cds.swipe <= 0 && r < 0.35 + aggr * 0.35) {
+          ai.autoSwipe = true;       // свип/нокаут-виды бьют когда готовы
+          ai.mode = 'commit';
+          ai.t = 1.2;
+        }
+      } else if (dist <= biteR * 1.9) {
+        // средняя: заход на атаку / боковой заход / финт
+        ai.mode = r < 0.62 ? 'commit' : r < 0.9 ? 'circle' : 'feint';
+        if (ai.mode === 'commit') ai.t = 2.0;
+        if (ai.mode === 'feint') { ai.phase = 0; ai.t = 1.0; }
       } else {
-        // близко: то атака, то отскок
-        ai.mode = r < 0.45 + aggr * 0.3 ? 'commit' : 'retreat';
-        ai.t = ai.mode === 'commit' ? 1.2 : 0.9;
+        // далеко: быстрый заход, без «посмотреть по сторонам»
+        ai.mode = r < 0.85 ? 'stalk' : 'feint';
+        if (ai.mode === 'feint') { ai.phase = 0; ai.t = 1.0; }
       }
 
-      // раптор-ИИ прыгает на жертву с дистанции (в масштабе размеров)
-      if (f.sp.jump && dist > L * 1.1 && dist < L * 2.8 && r > 0.6) ai.jumpOne = true;
+      // раптор: прыжковый захват с дистанции
+      if (f.sp.jump && dist > L * 1.2 && dist < L * 2.6 && r > 0.5) ai.jumpOne = true;
     }
 
     // базис относительно направления к цели
@@ -727,7 +784,15 @@ export class Game {
     switch (ai.mode) {
       case 'stalk': {
         const c = toCam(ux, uz);
-        ax = c.x * 0.6; ay = c.y * 0.6;
+        ax = c.x * 0.9; ay = c.y * 0.9;
+        break;
+      }
+      case 'reposition': {
+        // боком, чуть подстраховываясь вперёд — давление не пропадает
+        const px = -uz * (ai.dodgeSide || 1) + ux * 0.3;
+        const pz = ux * (ai.dodgeSide || 1) + uz * 0.3;
+        const c = toCam(px, pz);
+        ax = c.x * 0.85; ay = c.y * 0.85;
         break;
       }
       case 'observe':
@@ -748,7 +813,7 @@ export class Game {
         const px = -uz, pz = ux;
         const c = toCam(px, pz);
         const s = f.side === 0 ? 1 : -1;
-        ax = c.x * 0.7 * s; ay = c.y * 0.7 * s;
+        ax = c.x * 0.85 * s; ay = c.y * 0.85 * s;
         break;
       }
       case 'commit': {
@@ -790,8 +855,10 @@ export class Game {
       y: Math.max(-1, Math.min(1, ay)),
       jump: !!ai.jumpOne,
       autoAttack: !!ai.autoAttack,
+      autoSwipe: !!ai.autoSwipe,
     };
     ai.autoAttack = false;
+    ai.autoSwipe = false;
     ai.jumpOne = false;
 
     // иногда рык на средней дистанции
@@ -823,10 +890,18 @@ export class Game {
     this._camPos.lerp(camTarget, k);
     this.camera.position.copy(this._camPos);
     this.camera.lookAt(
-      p.x + this._camDir.x * 4,
+      p.x + this._camDir.x * (3 + L * 0.4),
       p.y + L * 0.33 + 1.6,
-      p.z + this._camDir.z * 4,
+      p.z + this._camDir.z * (3 + L * 0.4),
     );
+    // тряска от ударов
+    if (this.shake > 0.003) {
+      const sh = this.shake;
+      this.camera.position.x += (Math.random() - 0.5) * sh;
+      this.camera.position.y += (Math.random() - 0.5) * sh * 0.6;
+      this.camera.position.z += (Math.random() - 0.5) * sh;
+      this.shake = sh * Math.exp(-dt * 7);
+    }
   }
 
   _hud() {
