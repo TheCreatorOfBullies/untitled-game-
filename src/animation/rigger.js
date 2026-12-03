@@ -1,109 +1,86 @@
 import * as THREE from 'three';
 
 /**
- * РИГЕР: подготовка модели — поиск костей по именам, нормализация роста,
- * постановка на землю. Работает и со скелетными, и с обычными моделями.
+ * Подготовка модели перед PibsAnimus:
+ *  1) запекает поворот оси (некоторые модели стоят «носом в пол»);
+ *  2) масштабирует по РЕАЛИСТИЧНОЙ длине вида (species.length);
+ *  3) ставит ноги на землю, включает тени, чинит colorSpace текстур;
+ *  4) строит автоскелет (PibsAnimus.autoRig).
  */
-const TARGET_HEIGHT = 1.9; // боевой размер всех динозавров на арене
-
-const BONE_PATTERNS = {
-  head: [/head/i, /skull/i, /cranium/i],
-  jaw: [/jaw/i, /beak/i, /mouth/i, /mandible/i],
-  neck: [/neck/i],
-  spine: [/spine/i, /torso/i, /body$/i, /chest/i],
-  tail: [/tail/i],
-  legFL: [/(^|[^a-z])(l|left)[^a-z]*(leg|paw|foot|thigh|femur)/i, /(leg|paw|foot|thigh)[^a-z]*(l|left)([^a-z]|$)/i, /front[^a-z]*(l|left)/i, /(l|left)[^a-z]*front/i],
-  legFR: [/(^|[^a-z])(r|right)[^a-z]*(leg|paw|foot|thigh|femur)/i, /(leg|paw|foot|thigh)[^a-z]*(r|right)([^a-z]|$)/i, /front[^a-z]*(r|right)/i, /(r|right)[^a-z]*front/i],
-  legBL: [/(back|hind|rear)[^a-z]*(l|left)/i, /(l|left)[^a-z]*(back|hind|rear)/i],
-  legBR: [/(back|hind|rear)[^a-z]*(r|right)/i, /(r|right)[^a-z]*(back|hind|rear)/i],
-};
 
 function measure(root) {
   root.updateMatrixWorld(true);
-
-  // 1) ручной bbox (geometry × matrixWorld)
-  const manual = new THREE.Box3().makeEmpty();
+  const box = new THREE.Box3().makeEmpty();
   const tmp = new THREE.Box3();
   root.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     if (!o.geometry.boundingBox.isEmpty()) {
       tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
-      manual.union(tmp);
+      box.union(tmp);
     }
   });
-
-  // 2) skinning-aware bbox (кости могут масштабировать геометрию)
-  const skin = new THREE.Box3().makeEmpty();
-  root.traverse((o) => {
-    if (o.isSkinnedMesh && o.skeleton) o.skeleton.update();
-  });
-  root.traverse((o) => {
-    if (!o.isMesh) return;
-    let b;
-    if (o.isSkinnedMesh) {
-      o.computeBoundingBox();
-      b = o.boundingBox;
-    } else {
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      b = o.geometry.boundingBox;
-    }
-    if (b && !b.isEmpty()) {
-      tmp.copy(b).applyMatrix4(o.matrixWorld);
-      skin.union(tmp);
-    }
-  });
-
-  const plausible = (b) => {
-    const h = b.max.y - b.min.y;
-    return isFinite(h) && h >= 0.3 && h <= 40 && isFinite(b.min.x) && isFinite(b.max.z);
-  };
-  if (plausible(manual)) return manual;
-  if (plausible(skin)) return skin;
-  return manual.isEmpty() ? skin : manual;
+  return box;
 }
 
-function mapBones(root) {
-  const bones = {};
-  const bonesOnly = [];
-  const anyNamed = [];
-  root.traverse((o) => {
-    if (o === root) return;
-    if (o.isBone) bonesOnly.push(o);
-    if (o.name && !o.isMesh) anyNamed.push(o);
-  });
-  const pool = bonesOnly.length ? bonesOnly : anyNamed;
-  for (const [key, pats] of Object.entries(BONE_PATTERNS)) {
-    const hit = pool.find((b) => pats.some((p) => p.test(b.name)));
-    if (hit && !Object.values(bones).includes(hit)) bones[key] = hit;
-  }
-  return bones;
-}
-
-/**
- * @param {{scene: THREE.Object3D, animations?: THREE.AnimationClip[]}} loaded
- * @returns {{model: THREE.Group, inner: THREE.Object3D, bones: Object, clips: THREE.AnimationClip[]}}
- * model — группа с ногами на y=0, её позиционирует движок.
- */
-export function prepareModel(loaded) {
+export function prepareModel(loaded, sp) {
   const model = new THREE.Group();
   const inner = loaded.scene;
   model.add(inner);
 
+  // 1) ось: «носом в пол» → запечь поворот в геометрию
+  if (sp.axis === 'vertical') {
+    const rot = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
+    inner.traverse((o) => {
+      if (o.isMesh && o.geometry) {
+        // сначала локальный трансформ узла — в геометрию
+        if (!o.matrix.equals(new THREE.Matrix4())) {
+          o.geometry.applyMatrix4(o.matrix);
+          o.matrix.identity();
+          o.matrixWorld.identity();
+        }
+        o.geometry.applyMatrix4(rot);
+        o.geometry.computeBoundingBox();
+        o.geometry.computeBoundingSphere();
+      }
+    });
+  }
+
+  // 2) масштаб по длине
   inner.updateMatrixWorld(true);
   const box = measure(inner);
-  const h = box.max.y - box.min.y;
-  if (isFinite(h) && h > 0) {
-    const scale = TARGET_HEIGHT / h;
-    inner.scale.multiplyScalar(scale);
-  }
+  const len = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) || 1;
+  const scale = sp.length / len;
+  inner.scale.multiplyScalar(scale);
   inner.updateMatrixWorld(true);
   const box2 = measure(inner);
-  if (isFinite(box2.min.y)) inner.position.y -= box2.min.y;
+  inner.position.y -= box2.min.y; // ноги на земле
 
-  const bones = mapBones(inner);
+  // 3) тени и цвета текстур
   inner.traverse((o) => {
-    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+    if (!o.isMesh) return;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if (m && m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
+        m.map.colorSpace = THREE.SRGBColorSpace;
+        m.needsUpdate = true;
+      }
+      if (m) m.side = THREE.FrontSide;
+    }
   });
-  return { model, inner, bones, clips: loaded.animations || [] };
+
+  // 4) автоскелет — только для самого крупного меша (в зипах их обычно 1)
+  let target = null;
+  let best = 0;
+  inner.traverse((o) => {
+    if (o.isMesh && o.geometry) {
+      const pos = o.geometry.attributes.position;
+      const score = pos ? pos.count : 0;
+      if (score > best) { best = score; target = o; }
+    }
+  });
+
+  return { model, inner, mesh: target, sp, clips: loaded.animations || [] };
 }

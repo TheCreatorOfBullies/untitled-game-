@@ -1,20 +1,32 @@
 import * as THREE from 'three';
-import { createWorld, addFighterBody } from '../physics/world.js';
-import { buildArena } from './arena.js';
+import { PibsPhy6 } from '../physics/pibsphy6.js';
+import { buildArena, ARENA_RADIUS } from './arena.js';
 import { buildPlaceholder } from './placeholder.js';
 import { loadDinosaur } from '../dinosaurs/loader.js';
+import { detectSpecies, SPECIES } from './species.js';
 import { prepareModel } from '../animation/rigger.js';
-import { Animator } from '../animation/animator.js';
+import { autoRig, PibsAnimus } from '../animation/pibsanimus.js';
+import { paintWound, ageWounds } from './wounds.js';
 import { pretty, randomOpponent } from '../dinosaurs/registry.js';
 
-const SPEED = 7.5;
-const JUMP_V = 12.5;
-const ARENA_R = 13.2;
-const ATTACKS = {
-  bite: { range: 2.7, dmg: 7, cd: 0.55, dur: 0.32, kb: 2.5 },
-  swipe: { range: 3.1, dmg: 11, cd: 0.95, dur: 0.4, kb: 5 },
-  roar: { range: 4.2, dmg: 4, cd: 3.5, dur: 0.5, kb: 7 },
-};
+const JUMP_V = 12;
+const R = ARENA_RADIUS;
+
+// заглушка-аниматор, если модель без меша (не бывает в наших зипах)
+function stubAnim(inner) {
+  let state = 'idle';
+  let t = 0;
+  return {
+    setState(s) { state = s; },
+    playOverlay() {},
+    update(dt) {
+      t += dt;
+      if (inner) inner.position.y = Math.sin(t * 2) * 0.03;
+    },
+    tailStep() {},
+    bones: {}, boneList: [],
+  };
+}
 
 export class Game {
   constructor(canvas, { onHUD, onEnd } = {}) {
@@ -24,24 +36,33 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x14100c);
-    this.scene.fog = new THREE.Fog(0x14100c, 45, 130);
-    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 300);
+    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 900);
 
-    this.world = createWorld();
-    this.arena = buildArena(this.scene, this.world);
+    this.phy = new PibsPhy6();
+    this.arena = buildArena(this.scene, this.phy);
 
     this.clock = new THREE.Clock();
     this.input = { x: 0, y: 0, jump: false, bite: false, swipe: false, roar: false };
-    this.prev = {};
+    this.inputEdge = {};
+    this.prevBtn = {};
     this.fighters = [];
     this.paused = false;
     this.over = false;
     this.winner = null;
+    this.phase = 'intro';
+    this.phaseT = 0;
+    this.round = 1;
+    this.timer = 99;
+    this.timerAcc = 0;
+    this.shiftLock = false;
     this._hudTick = 0;
-    this._camPos = new THREE.Vector3(-12, 4, 0);
+    this._camDir = new THREE.Vector3(1, 0, 0);
+    this._camPos = new THREE.Vector3(-30, 8, 0);
+    this._ray = new THREE.Raycaster();
 
     this._resize = () => {
       const w = canvas.clientWidth || window.innerWidth;
@@ -60,120 +81,227 @@ export class Game {
 
   async start(p1Entry) {
     const p2Entry = randomOpponent(p1Entry);
-    const f1 = await this._spawn(p1Entry, -5.5, 0, 0xa0703f, 0, false);
-    const f2 = await this._spawn(p2Entry, 5.5, 0, 0x5f6b52, 1, true);
+    const f1 = await this._spawn(p1Entry, -24, 0, 0, false);
+    const f2 = await this._spawn(p2Entry, 24, 0, 1, true);
     this.fighters = [f1, f2];
     this.onHUD(this._hud());
   }
 
-  async _spawn(entry, x, z, color, side, isCPU) {
-    let prepared = null;
+  async _spawn(entry, x, z, side, isCPU) {
+    const sp = entry ? detectSpecies(entry.id) : { ...SPECIES.velociraptor, id: 'stub', name: 'ЗАГЛУШКА', length: 3 };
+    let inner, model, mesh = null, clips = [];
     if (entry) {
       try {
         const loaded = await loadDinosaur(entry);
-        prepared = prepareModel(loaded);
+        const prep = prepareModel(loaded, sp);
+        model = prep.model; inner = prep.inner; mesh = prep.mesh; clips = prep.clips;
       } catch (e) {
         console.error(`Не удалось загрузить ${entry.id}:`, e);
       }
     }
-    if (!prepared) prepared = buildPlaceholder(color);
+    if (!model) {
+      const ph = buildPlaceholder(side === 0 ? 0xa0703f : 0x5f6b52);
+      model = ph.model; inner = ph.inner;
+      model.children[0].scale.setScalar(sp.length / 2.6);
+      model.children[0].position.y = 0;
+    }
 
-    const { model, inner, bones, clips } = prepared;
     model.position.set(x, 0, z);
     this.scene.add(model);
 
-    const { body, half } = addFighterBody(this.world, x, z);
-    const anim = new Animator({ inner, bones, clips });
+    let rig = null;
+    let anim;
+    if (mesh) {
+      rig = autoRig(mesh, sp);
+      anim = new PibsAnimus(rig, sp);
+    } else {
+      anim = stubAnim(inner);
+    }
+
+    // габариты тела
+    const height = sp.plan === 'quad' ? sp.length * 0.42 : sp.length * 0.36;
+    const { body, half } = this.phy.addFighter({ x, z, len: sp.length, height, mass: sp.mass });
 
     return {
-      side,
-      isCPU,
-      name: entry ? entry.name : side ? 'ДУБЛЬ' : 'ЗАГЛУШКА',
-      model,
-      body,
-      half,
-      anim,
-      hp: 100,
-      maxhp: 100,
+      side, isCPU, sp, entry,
+      state: 'idle',
+      name: entry ? sp.name : 'ЗАГЛУШКА',
+      model, inner, rig, anim, clips,
+      woundMesh: rig ? rig.skinned : null,
+      body, half,
+      hp: sp.hp, maxhp: sp.hp,
       facing: side === 0 ? 1 : -1,
       cds: { bite: 0, swipe: 0, roar: 0 },
-      atk: null, // { kind, t, hitDone }
-      hitT: 0,
-      aiT: 0,
-      aiAxis: 0,
+      atk: null, hitT: 0, downT: 0, pinT: 0,
+      airborne: false, latch: null,
+      ai: { mode: 'stalk', t: 0, axis: { x: 0, y: 0 }, attack: false },
       grounded: true,
+      roll: 0, rollTarget: 0,
+      lastYaw: 0, yawVel: 0,
+      lastAttacker: null,
     };
   }
 
-  // ---------- ввод (вызывается GUI/клавиатурой) ----------
   setAxis(x, y) { this.input.x = x; this.input.y = y; }
-  setAction(a, down) { this.input[a] = down; }
-  setPaused(p) { this.paused = p; }
+  setAction(a, down) {
+    // edge с меткой времени: короткий tap может прийти и уйти между кадрами
+    // (на слабых устройствах кадры редкие) — держим его «свежим» 1с
+    if (down && !this.input[a]) this.inputEdge[a] = performance.now();
+    this.input[a] = down;
+  }
 
+  _edge(a, ttl = 1000) {
+    const t = this.inputEdge[a];
+    return !!t && performance.now() - t < ttl;
+  }
+  setPaused(p) { this.paused = p; }
+  setShiftLock(b) { this.shiftLock = b; }
+
+  // ================= ЛУП =================
   _loop() {
     this._raf = requestAnimationFrame(this._loop);
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-
-    if (this.paused) {
-      this.renderer.render(this.scene, this.camera);
-      return;
-    }
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
+    if (this.paused) { this.renderer.render(this.scene, this.camera); return; }
 
     const [p1, p2] = this.fighters;
-    if (!p1 || !p2) {
-      this.renderer.render(this.scene, this.camera);
-      return;
+    if (!p1 || !p2) { this.renderer.render(this.scene, this.camera); return; }
+
+    // фазы по НАСТОЯЩЕМУ времени (dt физики ограничен для стабильности,
+    // но на слабых устройствах кадры редкие — интро не должно растягиваться)
+    this.phaseT += rawDt;
+    if (this.phase === 'intro' && this.phaseT > 1.4) {
+      this.phase = 'fight'; this.phaseT = 0;
+    }
+    const canAct = this.phase === 'fight' && !this.over;
+
+    if (this.phase === 'fight' && !this.over) {
+      this.timerAcc += dt;
+      if (this.timerAcc >= 1) {
+        this.timerAcc -= 1;
+        this.timer--;
+        if (this.timer <= 0) this._timeUp();
+      }
     }
 
-    if (!this.over) {
+    if (canAct) {
       this._stepFighter(p1, p2, dt, this._playerAxis());
       this._stepAI(p2, p1, dt);
-      this._stepFighter(p2, p1, dt, { x: p2.aiX || 0, y: p2.aiY || 0, jump: !!p2.aiJump, bite: false, swipe: false, roar: false });
-      p2.aiJump = false;
-      this._resolveAttacks(p1, p2);
-      this._resolveAttacks(p2, p1);
+      this._stepFighter(p2, p1, dt, p2._aiAxis || { x: 0, y: 0, jump: false, bite: false, swipe: false, roar: false });
+      this._resolve(p1, p2);
+      this._resolve(p2, p1);
     } else {
-      for (const f of this.fighters) this._syncModel(f, dt);
+      for (const f of this.fighters) this._postStep(f, dt);
     }
 
-    this.world.step(1 / 60, dt, 3);
+    this.phy.step(dt);
     this._updateCamera(dt, p1, p2);
 
-    this._hudTick -= dt;
-    if (this._hudTick <= 0) {
-      this._hudTick = 0.1;
-      this.onHUD(this._hud());
+    // анимация хвоста (PibsPhy6) — после всех поз
+    for (const f of this.fighters) {
+      const yaw = f.model.rotation.y;
+      let d = yaw - f.lastYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      f.yawVel = d / Math.max(dt, 1e-4);
+      f.lastYaw = yaw;
+      f.anim.tailStep?.(dt, f.yawVel);
+      if (f.woundMesh) ageWounds(f.woundMesh, dt);
     }
+
+    if (this.arena.clouds) this.arena.clouds.rotation.y += dt * 0.004;
+
+    this._hudTick -= dt;
+    if (this._hudTick <= 0) { this._hudTick = 0.1; this.onHUD(this._hud()); }
 
     this.renderer.render(this.scene, this.camera);
   }
 
   _playerAxis() {
     const i = this.input;
-    return { x: i.x, y: i.y, jump: i.jump, bite: i.bite, swipe: i.swipe, roar: i.roar };
+    return {
+      x: i.x, y: i.y, player: true,
+      jump: i.jump || this._edge('jump', 2500),
+      bite: i.bite || this._edge('bite'),
+      swipe: i.swipe || this._edge('swipe'),
+      roar: i.roar || this._edge('roar'),
+    };
   }
 
+  // ================= БОЕЦ =================
   _stepFighter(f, opp, dt, axis) {
-    // кулдауны
+    if (f.state === 'ko') { this._postStep(f, dt); return; }
+
     for (const k of Object.keys(f.cds)) f.cds[k] = Math.max(0, f.cds[k] - dt);
     if (f.hitT > 0) f.hitT -= dt;
 
-    // направление на противника (модель всегда лицом к врагу)
+    // ---- повал ----
+    if (f.state === 'downed') {
+      f.downT -= dt;
+      f.roll += (f.rollTarget - f.roll) * Math.min(1, dt * 7);
+      f.model.rotation.z = f.roll;
+      if (f.downT <= 0 && f.pinT <= 0) {
+        f.state = 'idle';
+        f.rollTarget = 0;
+      }
+      this._postStep(f, dt);
+      return;
+    }
+    // плавный возврат из повала
+    if (Math.abs(f.roll) > 0.01 && f.state !== 'downed') {
+      f.roll += (0 - f.roll) * Math.min(1, dt * 7);
+      f.model.rotation.z = f.roll;
+    }
+
+    // ---- захват раптором ----
+    if (f.latch) {
+      f.latch.t -= dt;
+      f.latch.tick -= dt;
+      // держимся сбоку от жертвы
+      const side = f.latch.side;
+      const ox = Math.cos(opp.model.rotation.y) * side * (opp.sp.length * 0.35 + 0.8);
+      const oz = -Math.sin(opp.model.rotation.y) * side * (opp.sp.length * 0.35 + 0.8);
+      f.body.position.set(opp.body.position.x + ox, f.half.y + 0.05, opp.body.position.z + oz);
+      f.body.velocity.set(0, 0, 0);
+      if (f.latch.tick <= 0) {
+        f.latch.tick = 0.45;
+        const dmg = f.sp.dmg * 0.55;
+        opp.hp = Math.max(0, opp.hp - dmg);
+        this._wound(f, opp, 'scratch');
+        this._knock(opp, f, 1.5, 0);
+        if (opp.hp <= 0) this._ko(f, opp);
+      }
+      if (f.latch.t <= 0) {
+        f.latch = null;
+        f.state = 'idle';
+        // отпрыгиваем
+        const dx = f.body.position.x - opp.body.position.x;
+        const dz = f.body.position.z - opp.body.position.z;
+        const l = Math.hypot(dx, dz) || 1;
+        this.phy.muscleLunge(f.body, dx / l, dz / l, f.sp.speed * 0.6);
+        f.body.velocity.y = 6;
+      }
+      this._postStep(f, dt);
+      return;
+    }
+
+    // направление на противника (модель лицом к врагу)
     const dx = opp.model.position.x - f.model.position.x;
     const dz = opp.model.position.z - f.model.position.z;
     const targetAngle = Math.atan2(dx, dz);
     let da = targetAngle - f.model.rotation.y;
     while (da > Math.PI) da -= Math.PI * 2;
     while (da < -Math.PI) da += Math.PI * 2;
-    f.model.rotation.y += da * Math.min(1, dt * 10);
+    const turnRate = f.sp.turn;
+    f.model.rotation.y += da * Math.min(1, dt * turnRate);
 
-    // движение относительно камеры (за спиной игрока)
+    // движение относительно камеры
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
     camDir.y = 0;
     if (camDir.lengthSq() < 0.001) camDir.set(1, 0, 0);
     camDir.normalize();
-    const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x); // = camDir × up
+    const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
 
     let mvX = camDir.x * axis.y + camRight.x * axis.x;
     let mvZ = camDir.z * axis.y + camRight.z * axis.x;
@@ -181,153 +309,394 @@ export class Game {
     if (mvLen > 1) { mvX /= mvLen; mvZ /= mvLen; }
 
     const b = f.body;
-    const moving = mvLen > 0.15 && f.hitT <= 0;
-    b.velocity.x = mvX * SPEED;
-    b.velocity.z = mvZ * SPEED;
-
-    // прыжок
-    f.grounded = b.position.y <= f.half.y + 0.08 && Math.abs(b.velocity.y) < 0.8;
-    if (axis.jump && f.grounded && f.hitT <= 0) {
-      b.velocity.y = JUMP_V;
-      f.grounded = false;
+    const locked = f.state === 'latch' || f.state === 'airborne';
+    if (!locked) {
+      b.velocity.x = mvX * f.sp.speed;
+      b.velocity.z = mvZ * f.sp.speed;
     }
 
-    // границы арены
+    // гистерезис: контакт «прыгает» (отскок решателя) — ловим землю устойчиво
+    const nearGround = b.position.y <= f.half.y + 0.25;
+    const slow = Math.abs(b.velocity.y) < 3.5;
+    f.grounded = (nearGround && slow) || (f.grounded && nearGround && b.velocity.y < 6);
+
+    // ---- прыжок (только раптор) ----
+    // rawJump = удержание или свежий edge (tap переживает несколько кадров);
+    // lock сбрасывается только при отпускании — один прыжок на одно нажатие
+    const rawJump = !!axis.jump;
+    if (rawJump && f.sp.jump && f.grounded && f.state !== 'airborne' && f.hitT <= 0 &&
+        !this.jumpLock?.[f.side]) {
+      this.jumpLock = this.jumpLock || {};
+      this.jumpLock[f.side] = true;
+      f.state = 'airborne';
+      f.anim.playOverlay('jump', 1.1);
+      const l = Math.hypot(dx, dz) || 1;
+      this.phy.muscleLunge(f.body, dx / l, dz / l, f.sp.speed * 1.35);
+      // вытолкнуть из земли, иначе контакт решателя гасит вертикальный рывок
+      b.position.y = Math.max(b.position.y, f.half.y + 0.25);
+      b.velocity.y = JUMP_V;
+      f.airborne = true;
+    }
+    if (!rawJump) {
+      this.jumpLock = this.jumpLock || {};
+      this.jumpLock[f.side] = false;
+    }
+
+    // прыжок: приземление / захват сбоку
+    if (f.state === 'airborne') {
+      const dist = Math.hypot(dx, dz);
+      const latchReach = f.sp.length * 0.7 + 1.8 + opp.sp.length * 0.3;
+      if (f.sp.latch && opp.state !== 'downed' && opp.state !== 'ko' && dist < latchReach && !f.grounded) {
+        // захват сбоку
+        f.state = 'latch';
+        f.anim.setState('latch');
+        f.latch = { t: 1.5, tick: 0.3, side: Math.random() < 0.5 ? 1 : -1 };
+        f.body.velocity.set(0, 0, 0);
+      } else if (f.grounded && b.velocity.y <= 0.5) {
+        f.state = 'idle';
+        f.airborne = false;
+        f.anim.overlay = null;
+      }
+    }
+
+    // ---- границы арены ----
     const r = Math.hypot(b.position.x, b.position.z);
-    if (r > ARENA_R) {
-      const s = ARENA_R / r;
+    if (r > R) {
+      const s = R / r;
       b.position.x *= s;
       b.position.z *= s;
       b.velocity.x *= -0.3;
       b.velocity.z *= -0.3;
     }
 
-    // атаки (края кнопок)
-    if (!f.isCPU) {
+    // ---- атаки (края кнопок) ----
+    if (axis.player) {
       for (const kind of ['bite', 'swipe', 'roar']) {
         const down = !!axis[kind];
-        if (down && !this.prev[kind + f.side] && f.cds[kind] <= 0 && !f.atk && f.hitT <= 0) {
+        if (down && !this.prevBtn[kind + f.side] && f.cds[kind] <= 0 && !f.atk && f.hitT <= 0 && f.state !== 'airborne') {
           this._startAttack(f, kind);
         }
-        this.prev[kind + f.side] = down;
+        this.prevBtn[kind + f.side] = down;
       }
+    } else if (axis.autoAttack) {
+      if (f.cds.bite <= 0 && !f.atk && f.hitT <= 0) this._startAttack(f, 'bite');
     }
 
-    // таймер атаки
     if (f.atk) {
       f.atk.t += dt;
-      const spec = ATTACKS[f.atk.kind];
-      if (!f.atk.hitDone && f.atk.t >= spec.dur * 0.4) {
-        f.atk.hitDone = true; // момент активности — удар применяется в _resolveAttacks
+      const spec = this._spec(f, f.atk.kind);
+      if (!f.atk.hitDone && f.atk.t >= spec.activeAt) {
+        f.atk.hitDone = true;
         f.atk.active = true;
       }
       if (f.atk.t >= spec.dur) f.atk = null;
     }
 
-    this._syncModel(f, dt, moving);
+    this._postStep(f, dt);
   }
 
-  _syncModel(f, dt, moving = false) {
-    const b = f.body;
-    f.model.position.set(b.position.x, b.position.y - f.half.y, b.position.z);
+  _postStep(f, dt) {
+    // физика → модель
+    f.model.position.set(f.body.position.x, f.body.position.y - f.half.y, f.body.position.z);
 
-    const speed = Math.hypot(b.velocity.x, b.velocity.z);
+    const speed = Math.hypot(f.body.velocity.x, f.body.velocity.z);
     let state = 'idle';
-    if (f.hitT > 0) state = 'hit';
+    if (f.state === 'ko') state = 'dead';
+    else if (f.state === 'downed') state = 'downed';
+    else if (f.state === 'latch') state = 'latch';
     else if (f.atk) state = 'attack';
     else if (speed > 0.4) state = 'move';
     f.anim.setState(state);
     f.anim.update(dt, speed);
   }
 
-  _startAttack(f, kind) {
-    const spec = ATTACKS[kind];
-    f.cds[kind] = spec.cd;
-    f.atk = { kind, t: 0, hitDone: false, active: false };
-    f.anim.playOverlay(kind === 'bite' ? 'bite' : kind === 'swipe' ? 'swipe' : 'roar', spec.dur);
+  _spec(f, kind, opp = null) {
+    const L = f.sp.length;
+    // + габарит жертвы: у крупных бойцов коллайдеры шире их «достижимой» дистанции
+    const O = opp ? opp.sp.length : L;
+    const reach = O * 0.35;
+    if (kind === 'bite') return { range: L * 0.5 + 1.6 + reach, dmg: f.sp.dmg, cd: 0.6, dur: 0.5, activeAt: 0.2, kb: 3, kind };
+    if (kind === 'swipe') return { range: L * 0.55 + 2.0 + reach, dmg: f.sp.dmg * 1.35, cd: 1.0, dur: 0.55, activeAt: 0.25, kb: 5, kind };
+    return { range: L * 0.6 + 2.6 + reach, dmg: f.sp.dmg * 0.5, cd: 3.5, dur: 0.6, activeAt: 0.3, kb: 7, kind };
   }
 
-  _resolveAttacks(att, vic) {
+  _startAttack(f, kind) {
+    const spec = this._spec(f, kind);
+    f.cds[kind] = spec.cd;
+    f.atk = { kind, t: 0, hitDone: false, active: false };
+    f.anim.playOverlay(kind === 'bite' ? 'bite' : kind, spec.dur);
+  }
+
+  _resolve(att, vic) {
     if (!att.atk?.active) return;
     att.atk.active = false;
-    const spec = ATTACKS[att.atk.kind];
+    if (vic.state === 'ko') return;
+    const spec = this._spec(att, att.atk.kind, vic);
     const dx = vic.model.position.x - att.model.position.x;
     const dz = vic.model.position.z - att.model.position.z;
     const dist = Math.hypot(dx, dz);
     if (dist > spec.range) return;
 
-    // подтверждение, что противник спереди
+    // автонаводка: можно слегка сбоку, но в основном перед собой
     const fx = Math.sin(att.model.rotation.y);
     const fz = Math.cos(att.model.rotation.y);
     const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
-    if (dot < 0.25) return;
+    if (dot < 0.35) return;
 
-    vic.hp = Math.max(0, vic.hp - spec.dmg);
-    vic.hitT = 0.25;
     const nx = dist > 0.01 ? dx / dist : fx;
     const nz = dist > 0.01 ? dz / dist : fz;
-    vic.body.velocity.x += nx * spec.kb;
-    vic.body.velocity.z += nz * spec.kb;
-    if (att.atk.kind === 'roar') vic.body.velocity.y += 3;
 
-    if (vic.hp <= 0 && !this.over) {
-      this.over = true;
-      this.winner = att.side;
-      att.anim.setState('idle');
-      this.onEnd({ winner: att.side, name: att.name });
+    // ---- добивание поваленного ----
+    if (vic.state === 'downed') {
+      const pinDmg = spec.dmg * 2.4;
+      vic.hp = Math.max(0, vic.hp - pinDmg);
+      vic.pinT = 1.6;
+      vic.downT = Math.max(vic.downT, 2.2);
+      this._wound(att, vic, 'stomp');
+      this.phy.knockback(vic.body, nx, nz, 1, 0);
+      if (vic.hp <= 0) this._ko(att, vic);
+      return;
     }
+
+    vic.hp = Math.max(0, vic.hp - spec.dmg);
+    vic.hitT = 0.28;
+    this.phy.knockback(vic.body, nx, nz, spec.kb, att.atk.kind === 'roar' ? 3 : 0);
+    this._wound(att, vic, att.atk.kind === 'swipe' ? 'scratch' : 'bite');
+
+    // ---- повал боковым ударом ----
+    if (att.sp.knockdown && att.atk.kind === 'swipe' && vic.state !== 'downed' &&
+        vic.state !== 'ko' && Math.random() < 0.4) {
+      this._knockDown(att, vic, nx, nz);
+    }
+
+    if (vic.hp <= 0) this._ko(att, vic);
   }
 
+  _knockDown(att, vic, nx, nz) {
+    vic.state = 'downed';
+    vic.downT = 3.4;
+    vic.pinT = 0;
+    vic.hitT = 0;
+    vic.atk = null;
+    vic.latch = null;
+    // падаем ПОДАЛЬШЕ от атакующего: локальный бок
+    const toAx = att.model.position.x - vic.model.position.x;
+    const toAz = att.model.position.z - vic.model.position.z;
+    const ang = -vic.model.rotation.y;
+    const lx = toAx * Math.cos(ang) - toAz * Math.sin(ang);
+    const side = lx >= 0 ? 1 : -1;
+    vic.rollTarget = side * 1.45;
+    vic.body.velocity.y = 3;
+    this.phy.knockback(vic.body, nx, nz, 4, 0);
+  }
+
+  /** лёгкий отбрас (для царапаний захвата) */
+  _knock(vic, att, kb, lift) {
+    const dx = vic.body.position.x - att.body.position.x;
+    const dz = vic.body.position.z - att.body.position.z;
+    const l = Math.hypot(dx, dz) || 1;
+    this.phy.knockback(vic.body, dx / l, dz / l, kb, lift);
+  }
+
+  _ko(winner, victim) {
+    victim.hp = 0;
+    victim.state = 'ko';
+    victim.latch = null;
+    victim.atk = null;
+    const dx = victim.model.position.x - winner.model.position.x;
+    const dz = victim.model.position.z - winner.model.position.z;
+    const l = Math.hypot(dx, dz) || 1;
+    this.phy.enableRagdoll(victim.body, dx / l, dz / l);
+    this.over = true;
+    this.winner = winner.side;
+    winner.anim.setState('idle');
+  }
+
+  _timeUp() {
+    const w = this.fighters[0].hp === this.fighters[1].hp ? null
+      : (this.fighters[0].hp > this.fighters[1].hp ? 0 : 1);
+    if (w === null) { this.timer = 99; return; } // ничья — ещё раунд
+    const winner = this.fighters[w];
+    const loser = this.fighters[1 - w];
+    this._ko(winner, loser);
+  }
+
+  // ---- раны: рейкаст по жертве → uv в текстуру ----
+  _wound(att, vic, kind) {
+    if (!vic.woundMesh) return;
+    const origin = new THREE.Vector3(att.model.position.x, att.model.position.y + att.sp.length * 0.2, att.model.position.z);
+    const target = new THREE.Vector3(vic.model.position.x, vic.model.position.y + vic.sp.length * 0.2, vic.model.position.z);
+    const dir = target.sub(origin);
+    const len = dir.length();
+    if (len < 0.01) return;
+    dir.normalize();
+    this._ray.set(origin, dir);
+    this._ray.far = len + vic.sp.length * 0.4;
+    let hits = [];
+    try { hits = this._ray.intersectObject(vic.woundMesh, false); } catch { hits = []; }
+    const uv = hits[0]?.uv || { x: 0.35 + Math.random() * 0.3, y: 0.35 + Math.random() * 0.3 };
+    paintWound(vic.woundMesh, uv, kind);
+  }
+
+  // ================= ИИ — живая рептилия =================
   _stepAI(f, opp, dt) {
-    if (this.over) return;
-    f.aiT -= dt;
-    if (f.aiT <= 0) {
-      f.aiT = 0.25 + Math.random() * 0.35;
-      const dx = opp.model.position.x - f.model.position.x;
-      const dz = opp.model.position.z - f.model.position.z;
-      const dist = Math.hypot(dx, dz);
+    if (this.over || f.state === 'ko' || f.state === 'downed' || f.state === 'latch') {
+      f._aiAxis = { x: 0, y: 0 };
+      return;
+    }
+    const ai = f.ai;
+    ai.t -= dt;
 
-      if (dist > 3.4) f.aiAxis = 1; // идти навстречу
-      else if (dist < 1.7) f.aiAxis = -0.7; // отскок
-      else f.aiAxis = 0.25;
-      f.aiDirX = dx; f.aiDirZ = dz;
+    const dx = opp.model.position.x - f.model.position.x;
+    const dz = opp.model.position.z - f.model.position.z;
+    const dist = Math.hypot(dx, dz);
+    const aggr = f.sp.aiAggression;
 
-      // атаки
-      if (dist < 2.6 && f.cds.bite <= 0 && Math.random() < 0.75) this._startAttack(f, 'bite');
-      else if (dist < 3.0 && f.cds.swipe <= 0 && Math.random() < 0.4) this._startAttack(f, 'swipe');
-      else if (dist < 4.0 && f.cds.roar <= 0 && Math.random() < 0.15) this._startAttack(f, 'roar');
-      if (Math.random() < 0.08) f.aiJump = true;
+    if (ai.t <= 0) {
+      ai.t = 0.55 + Math.random() * 0.75;
+      const r = Math.random();
+
+      if (opp.state === 'downed') {
+        ai.mode = dist > 3 ? 'stalk' : 'finish';
+      } else if (dist > 22) {
+        ai.mode = 'stalk';
+      } else if (dist > 9) {
+        // издалека: ходит, останавливается осмотреться, изредка финт
+        ai.mode = r < 0.55 ? 'stalk' : r < 0.78 ? 'observe' : 'feint';
+        if (ai.mode === 'feint') { ai.phase = 0; ai.t = 1.1; }
+      } else if (dist > 4.5) {
+        // средняя дистанция: круги + готовность к выпаду
+        ai.mode = r < 0.45 ? 'circle' : r < 0.7 ? 'stalk' : 'commit';
+        if (ai.mode === 'commit') ai.t = 1.4;
+      } else {
+        // близко: то атака, то отскок
+        ai.mode = r < 0.45 + aggr * 0.3 ? 'commit' : 'retreat';
+        if (ai.mode === 'commit') ai.t = 1.2;
+        else ai.t = 0.9;
+      }
+
+      // раптор-ИИ прыгает на жертву с дистанции
+      ai.jumpOne = !!(f.sp.jump && dist > 5.5 && dist < 13 && r > 0.55);
     }
 
-    // ось AI: движение к цели проецируется на базис камеры
-    const camDir = new THREE.Vector3();
-    this.camera.getWorldDirection(camDir);
-    camDir.y = 0; camDir.normalize();
-    const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
-    const len = Math.hypot(f.aiDirX || 1, f.aiDirZ || 0) || 1;
-    const tx = (f.aiDirX || 1) / len, tz = (f.aiDirZ || 0) / len;
-    const y = tx * camDir.x + tz * camDir.z;
-    const x = tx * camRight.x + tz * camRight.z;
-    f.aiY = y * f.aiAxis;
-    f.aiX = x * f.aiAxis;
+    // базис относительно направления к цели
+    const ux = dist > 0.01 ? dx / dist : 1;
+    const uz = dist > 0.01 ? dz / dist : 0;
+    let ax = 0, ay = 0; // оси камеры: y — вперёд (к цели), x — вбок
+
+    const toCam = (wx, wz) => {
+      const camDir = new THREE.Vector3();
+      this.camera.getWorldDirection(camDir);
+      camDir.y = 0; camDir.normalize();
+      const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x);
+      return { x: wx * camRight.x + wz * camRight.z, y: wx * camDir.x + wz * camDir.z };
+    };
+
+    switch (ai.mode) {
+      case 'stalk': {
+        const c = toCam(ux, uz);
+        ax = c.x * 0.6; ay = c.y * 0.6;
+        break;
+      }
+      case 'observe':
+        ax = 0; ay = 0;
+        break;
+      case 'feint': {
+        ai.phaseT = (ai.phaseT || 0) + dt;
+        if (ai.phaseT < 0.4) {
+          const c = toCam(ux, uz);
+          ax = c.x; ay = c.y;               // рывок вперёд
+        } else {
+          const c = toCam(-ux, -uz);
+          ax = c.x * 0.9; ay = c.y * 0.9;   // и назад
+        }
+        break;
+      }
+      case 'circle': {
+        const px = -uz, pz = ux;
+        const c = toCam(px, pz);
+        const s = f.side === 0 ? 1 : -1;
+        ax = c.x * 0.7 * s; ay = c.y * 0.7 * s;
+        break;
+      }
+      case 'commit': {
+        const range = this._spec(f, 'bite', opp).range * 0.85;
+        if (dist > range) {
+          const c = toCam(ux, uz);
+          ax = c.x; ay = c.y;
+        } else {
+          ax = 0; ay = 0;
+          ai.autoAttack = true;
+        }
+        break;
+      }
+      case 'retreat': {
+        const c = toCam(-ux, -uz);
+        ax = c.x * 0.95; ay = c.y * 0.95;
+        break;
+      }
+      case 'finish': {
+        if (dist > this._spec(f, 'bite', opp).range * 0.8) {
+          const c = toCam(ux, uz);
+          ax = c.x; ay = c.y;
+        } else {
+          ai.autoAttack = true;
+        }
+        break;
+      }
+    }
+
+    f._aiAxis = {
+      x: Math.max(-1, Math.min(1, ax)),
+      y: Math.max(-1, Math.min(1, ay)),
+      jump: !!ai.jumpOne,
+      autoAttack: !!ai.autoAttack,
+    };
+    ai.autoAttack = false;
+    ai.jumpOne = false;
+
+    // иногда рык на средней дистанции
+    if (ai.mode === 'observe' && Math.random() < 0.005 && f.cds.roar <= 0) {
+      this._startAttack(f, 'roar');
+    }
   }
 
+  // ================= КАМЕРА =================
   _updateCamera(dt, p1, p2) {
     const p = p1.model.position;
-    const o = p2.model.position;
-    const fwd = new THREE.Vector3(o.x - p.x, 0, o.z - p.z);
+    const fwd = new THREE.Vector3(
+      p2.model.position.x - p.x, 0, p2.model.position.z - p.z,
+    );
     if (fwd.lengthSq() < 0.001) fwd.set(1, 0, 0);
     fwd.normalize();
+
+    // направление «за спиной»: ShiftLock — строго за спиной (к врагу),
+    // иначе — по скорости движения (без закрепления на противнике)
+    let dir;
+    if (this.shiftLock) {
+      dir = fwd.clone();
+    } else {
+      const v = new THREE.Vector3(p1.body.velocity.x, 0, p1.body.velocity.z);
+      dir = v.lengthSq() > 4 ? v.normalize() : this._camDir.clone();
+    }
+    this._camDir.lerp(dir, Math.min(1, dt * 4)).normalize();
+
+    const L = p1.sp.length;
+    const dist = Math.max(9, Math.min(24, 6 + L * 1.6));
+    const h = 2.4 + L * 0.5;
     const camTarget = new THREE.Vector3(
-      p.x - fwd.x * 6.5,
-      p.y + 3.4,
-      p.z - fwd.z * 6.5,
+      p.x - this._camDir.x * dist,
+      p.y + h,
+      p.z - this._camDir.z * dist,
     );
-    const k = 1 - Math.pow(0.0008, dt);
+    const k = 1 - Math.pow(0.002, dt);
     this._camPos.lerp(camTarget, k);
     this.camera.position.copy(this._camPos);
-    const look = new THREE.Vector3(p.x + fwd.x * 3, p.y + 1.4, p.z + fwd.z * 3);
-    this.camera.lookAt(look);
+    this.camera.lookAt(
+      p.x + this._camDir.x * 3,
+      p.y + L * 0.3 + 1,
+      p.z + this._camDir.z * 3,
+    );
   }
 
   _hud() {
@@ -336,8 +705,10 @@ export class Game {
     return {
       hp1: a.hp, max1: a.maxhp, name1: a.name,
       hp2: b.hp, max2: b.maxhp, name2: b.name,
-      cds: { ...a.cds },
+      timer: this.timer, round: this.round,
       over: this.over, winner: this.winner,
+      shift: this.shiftLock,
+      downed: a.state === 'downed' || b.state === 'downed',
     };
   }
 
@@ -348,7 +719,7 @@ export class Game {
       o.geometry?.dispose?.();
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
-        mats.forEach((m) => m.dispose?.());
+        mats.forEach((m) => { m.map?.dispose?.(); m.dispose?.(); });
       }
     });
     this.renderer.dispose();

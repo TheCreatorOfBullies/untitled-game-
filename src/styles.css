@@ -204,7 +204,7 @@ button { font-family: inherit; cursor: pointer; }
 .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; }
-.hud .overlay, .hud-top, .key-hint { pointer-events: auto; }
+.hud .overlay, .hud-top, .key-hint, .shiftlock-btn { pointer-events: auto; }
 
 .hud-top {
   position: absolute;
@@ -364,4 +364,64 @@ button { font-family: inherit; cursor: pointer; }
 @media (hover: hover) and (min-width: 900px) {
   .joystick { opacity: 0.6; }
   .pad { opacity: 0.8; }
+}
+
+/* ===== Новый HUD: таймер, ShiftLock, повал ===== */
+.hud-mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.hud-timer-block { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+.hud-timer {
+  font-family: var(--display);
+  font-size: clamp(20px, 4vw, 30px);
+  font-weight: 900;
+  color: var(--bone);
+  text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+}
+.hud-round {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--ochre);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.shiftlock-btn {
+  position: absolute;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  z-index: 11;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--stone) 85%, transparent);
+  color: var(--bone);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.shiftlock-btn:hover { border-color: var(--ochre); color: var(--ochre); }
+.shiftlock-btn.active {
+  background: var(--ochre);
+  border-color: var(--ochre);
+  color: #241c14;
+}
+.downed-hint {
+  position: absolute;
+  top: calc(86px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background: color-mix(in srgb, var(--blood) 72%, black);
+  border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--bone));
+  color: #f3e6d2;
+  font-size: clamp(11px, 2.4vw, 14px);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 6px 14px;
+  border-radius: 8px;
+  pointer-events: none;
 }

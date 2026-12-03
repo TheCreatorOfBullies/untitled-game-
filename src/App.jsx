@@ -92,6 +92,7 @@ function Fight({ entry, onExit, onRematch }) {
         onPause={togglePause}
         onExit={onExit}
         onRematch={onRematch}
+        gameRef={gameRef}
       />
       <Controls game={gameRef} />
       <div className="key-hint">
