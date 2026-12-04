@@ -12,6 +12,7 @@ export default function FightHUD({ hud }) {
           <div className="hp-bar">
             <i className={`hp-fill p1 ${p1 < 30 ? 'low' : ''}`} style={{ width: `${p1}%` }} />
           </div>
+          {hud.weapon1 && <div className="hud-weapon">{hud.weapon1}</div>}
         </div>
         <div className="hud-timer">{hud.timer}</div>
         <div className="hud-side right">
@@ -19,6 +20,7 @@ export default function FightHUD({ hud }) {
           <div className="hp-bar">
             <i className={`hp-fill p2 ${p2 < 30 ? 'low' : ''}`} style={{ width: `${p2}%` }} />
           </div>
+          {hud.weapon2 && <div className="hud-weapon">{hud.weapon2}</div>}
         </div>
       </div>
       {hud.combo >= 2 && (

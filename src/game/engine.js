@@ -1,16 +1,16 @@
-// МИР: цикл, ввод, столкновения клинков, таймер, рендер сцены.
+// МИР: цикл, ввод (клавиатура + тач), столкновения клинков, комбо, таймер, рендер.
 import { Fighter } from './fighter.js';
 import { updateAI } from './ai.js';
 import { FX, drawTrails } from './fx.js';
-import { audioBus, initAudio } from './audio.js';
+import { audioBus, initAudio, lowHpTick } from './audio.js';
 import { STAGES } from './moves.js';
+import { randomWeapon } from './weapons.js';
 
 export const W = 1280;
 export const H = 720;
 export const GROUND_Y = 640;
 
 function segDist(ax, ay, bx, by, cx, cy, dx, dy) {
-  // расстояние между отрезками AB и CD
   const u = [bx - ax, by - ay];
   const v = [dx - cx, dy - cy];
   const w = [ax - cx, ay - cy];
@@ -56,20 +56,33 @@ export class Game {
     this.bg.src = '/' + STAGES[this.stage % STAGES.length];
     this.debris = [];
     this.keys = {};
-    this.touch = { left: false, right: false, up: false, down: false };
+    this.touch = {
+      left: false, right: false, up: false, down: false,
+      dodgeBack: false, dodgeFwd: false, dash: false, crouch: false,
+    };
     this.pressSeq = 0;
-    this.edges = { light: false, heavy: false, special: false, jump: false };
+    this.edges = {
+      light: false, heavy: false, special: false, jump: false,
+      dodgeBack: false, dodgeFwd: false, dash: false,
+    };
+    this.tap = { left: 0, right: 0 };
+    this.runEdge = { dir: 0, t: 0 };
     this._raf = 0;
     this._last = 0;
     this._alive = true;
+    this._heartT = 0;
 
     const world = { groundY: GROUND_Y, fx: this.fx, audio: this.audio };
     this.world = world;
 
     if (typeof window !== 'undefined') window.__game = this;
-    this.p1 = new Fighter(this.char, 400, GROUND_Y, 1, false);
-    const enemyChar = { ...this.char, id: 'shadow', name: 'ТЕНЬ' };
-    this.p2 = new Fighter(enemyChar, 880, GROUND_Y, -1, true);
+
+    // оружие: игрока — его выбор (может быть рандом), тени — другой случайный клинок
+    const p1Weapon = this.char.weapon || randomWeapon().id;
+    const p2Weapon = randomWeapon(p1Weapon).id;
+    this.p1 = new Fighter(this.char, 400, GROUND_Y, 1, false, p1Weapon);
+    const enemyChar = { ...this.char, id: 'shadow', name: 'ТЕНЬ', weapon: p2Weapon };
+    this.p2 = new Fighter(enemyChar, 880, GROUND_Y, -1, true, p2Weapon);
     this.fighters = [this.p1, this.p2];
   }
 
@@ -99,10 +112,23 @@ export class Game {
   _kd = (e) => {
     if (e.repeat) return;
     this.keys[e.code] = true;
+    const now = performance.now();
     if (e.code === 'KeyJ') { this.edges.light = true; this.pressSeq++; }
     if (e.code === 'KeyK') { this.edges.heavy = true; }
     if (e.code === 'KeyL') { this.edges.special = true; }
+    if (e.code === 'KeyQ') this.edges.dodgeBack = true;
+    if (e.code === 'KeyE') this.edges.dodgeFwd = true;
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.edges.dash = true;
     if (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') this.edges.jump = true;
+    // двойной тап в сторону — бег
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+      if (now - this.tap.left < 300) this.runEdge = { dir: -1, t: 1.0 };
+      this.tap.left = now;
+    }
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+      if (now - this.tap.right < 300) this.runEdge = { dir: 1, t: 1.0 };
+      this.tap.right = now;
+    }
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   };
 
@@ -110,23 +136,50 @@ export class Game {
 
   setTouch(name, down) {
     if (name in this.touch) this.touch[name] = down;
+    const now = performance.now();
     if (down && name === 'light') { this.edges.light = true; this.pressSeq++; }
     if (down && name === 'heavy') this.edges.heavy = true;
     if (down && name === 'special') this.edges.special = true;
     if (down && name === 'jump') this.edges.jump = true;
+    if (down && name === 'dodgeBack') this.edges.dodgeBack = true;
+    if (down && name === 'dodgeFwd') this.edges.dodgeFwd = true;
+    if (down && name === 'dash') this.edges.dash = true;
+    if (down && name === 'left') {
+      if (now - this.tap.left < 300) this.runEdge = { dir: -1, t: 1.0 };
+      this.tap.left = now;
+    }
+    if (down && name === 'right') {
+      if (now - this.tap.right < 300) this.runEdge = { dir: 1, t: 1.0 };
+      this.tap.right = now;
+    }
   }
 
   _playerIntent() {
     const k = this.keys;
     const t = this.touch;
     const x = ((k.KeyD || k.ArrowRight || t.right) ? 1 : 0) - ((k.KeyA || k.ArrowLeft || t.left) ? 1 : 0);
+    // бег: двойной тап + удержание стороны
+    if (this.runEdge.t > 0) this.runEdge.t -= 1 / 60;
+    const running = this.runEdge.t > 0 && x !== 0 && Math.sign(x) === this.runEdge.dir;
+
+    const dodge = this.edges.dodgeBack ? 'rollBack'
+      : this.edges.dodgeFwd ? 'rollFwd'
+        : this.edges.dash ? 'dash' : null;
+    const foeDir = Math.sign(this.p2.pos.x - this.p1.pos.x) || this.p1.facing;
+    const dashDir = x !== 0 ? Math.sign(x) : -foeDir;
+
     const intent = {
       x,
+      run: running,
       jump: this.edges.jump || (t.up && !this._touchUpPrev),
       guard: !!(k.KeyS || k.ArrowDown || t.down),
+      crouch: !!(k.KeyC || k.ControlLeft || k.ControlRight || t.crouch),
       light: this.edges.light,
       heavy: this.edges.heavy,
       special: this.edges.special,
+      dodge,
+      dashDir,
+      foeDir,
       pressSeq: this.pressSeq,
     };
     this._touchUpPrev = t.up;
@@ -152,7 +205,9 @@ export class Game {
     }
 
     const p1In = this._playerIntent();
-    const p2In = this.p2.state === 'ko' ? { x: 0 } : updateAI(this.p2, this.p1, dt, this.world, 1);
+    const p2In = this.p2.state === 'ko'
+      ? { x: 0 }
+      : updateAI(this.p2, this.p1, dt, this.world, this.difficulty || 1);
 
     this.p1.update(dt, p1In, this.world);
     this.p2.update(dt, p2In, this.world);
@@ -170,8 +225,18 @@ export class Game {
     this.fx.step(dt, GROUND_Y);
     this._stepDebris(dt);
 
+    // сердцебиение при низком HP
+    this._heartT -= realDt;
+    if (this._heartT <= 0) {
+      this._heartT = 0.5;
+      lowHpTick(this.p1.hp / this.p1.maxhp);
+    }
+
     // сброс однокадровых нажатий
-    this.edges = { light: false, heavy: false, special: false, jump: false };
+    this.edges = {
+      light: false, heavy: false, special: false, jump: false,
+      dodgeBack: false, dodgeFwd: false, dash: false,
+    };
 
     // финал
     if (this.endT >= 0) {
@@ -193,7 +258,6 @@ export class Game {
     const multi = !!a.m.hits;
     if (!multi && a.hitDone) return;
     if (multi && a.hitCdT > 0) { a.hitCdT -= 1 / 60; return; }
-    this._resN = (this._resN || 0) + 1;
     const tips = att.bladeTips();
     const segs = foe.hurtSegs();
     let minD = 1e9;
@@ -212,12 +276,21 @@ export class Game {
     if (this._minD === undefined || minD < this._minD) this._minD = minD;
   }
 
-  _hit(att, foe, spec, zone, tip) {
-    this._hitN = (this._hitN || 0) + 1;
+  _hit(att, foe, spec0, zone, tip) {
+    // масштабирование урона в комбо: длинная серия бьёт слабее
+    const scale = Math.max(0.5, Math.pow(0.93, att.combo));
+    const spec = { ...spec0, dmg: spec0.dmg * scale };
     const dx = foe.pos.x - att.pos.x;
     const dy = 0;
     const l = Math.hypot(dx, dy) || 1;
     const res = foe.takeHit(spec, dx / l, dy, zone === 'head' ? 'head' : 'body', att);
+    if (res.dodged) {
+      // мимо: свист мимо уха
+      this.audio.slash('slash', 'wind');
+      this.fx.label(foe.pos.x, foe.pos.y - 190, 'УКЛОН!', 'rgba(230,219,196,0.9)');
+      this.fx.shakeAdd(1.5);
+      return;
+    }
     if (res.blocked) {
       this.fx.spark((tip.x + foe.pos.x) / 2, foe.pos.y - 90, 9);
       this.audio.clang();
@@ -231,11 +304,16 @@ export class Game {
     this.fx.blood(bx, by, Math.round(6 + spec.dmg * 0.8), dx / l, -0.35, power);
     this.audio.flesh();
     this.audio.splat();
+    // хруст — при попадании по голове или добивании
+    if (zone === 'head' || res.killed || spec.dmg > 16) this.audio.bone();
     this.hitStop = Math.max(this.hitStop, 0.045 + spec.dmg * 0.0035);
     this.fx.shakeAdd(3 + spec.dmg * 0.28);
 
     att.combo = att.comboT > 0 ? att.combo + 1 : 1;
     att.comboT = 1.4;
+    if (att.combo >= 3) {
+      this.fx.label(att.pos.x, att.pos.y - 220, `${att.combo} × УДАР`, 'rgba(201,162,39,0.95)');
+    }
 
     if (res.killed) {
       const kx = dx / l;
@@ -275,6 +353,7 @@ export class Game {
       this.debris.push({
         x: t.x, y: t.y, vx: dir * (140 + Math.random() * 160), vy: -260 - Math.random() * 160,
         rot: Math.random() * 6, vr: (Math.random() - 0.5) * 20, rest: false,
+        weapon: f.weapon,
       });
     }
   }
@@ -298,6 +377,7 @@ export class Game {
       hp1: this.p1.hp, max1: this.p1.maxhp,
       hp2: this.p2.hp, max2: this.p2.maxhp,
       name1: this.char.name, name2: 'ТЕНЬ',
+      weapon1: this.p1.weapon.name, weapon2: this.p2.weapon.name,
       timer: Math.ceil(this.timer),
       combo: this.p1.comboT > 0 ? this.p1.combo : 0,
       specialReady: this.p1.cds.special <= 0,
@@ -337,21 +417,32 @@ export class Game {
     drawTrails(ctx, this.fighters);
     this.fx.drawParts(ctx);
 
-    // упавшие ножи
+    // упавшее оружие
     ctx.save();
     ctx.strokeStyle = '#070707';
     ctx.fillStyle = '#070707';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
     for (const d of this.debris) {
       ctx.save();
       ctx.translate(d.x, d.y);
       ctx.rotate(d.rot);
-      ctx.fillRect(-22, -2.5, 34, 5);
-      ctx.beginPath();
-      ctx.moveTo(12, -3.5);
-      ctx.lineTo(30, 0);
-      ctx.lineTo(12, 3.5);
-      ctx.closePath();
-      ctx.fill();
+      const w = d.weapon;
+      const len = w ? w.len : 34;
+      if (w && (w.id === 'axe' || w.id === 'mace')) {
+        ctx.fillRect(-len * 0.3, -2, len * 0.8, 5);
+        ctx.beginPath(); ctx.arc(len * 0.5, 0, 8, 0, Math.PI * 2); ctx.fill();
+      } else if (w && (w.id === 'staff' || w.id === 'spear')) {
+        ctx.fillRect(-len * 0.5, -2.5, len, 5);
+      } else {
+        ctx.fillRect(-len * 0.3, -2, len * 0.55, 4.5);
+        ctx.beginPath();
+        ctx.moveTo(len * 0.2, -3.5);
+        ctx.lineTo(len * 0.75, 0);
+        ctx.lineTo(len * 0.2, 3.5);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
     ctx.restore();

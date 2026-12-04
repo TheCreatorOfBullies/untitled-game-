@@ -1,4 +1,4 @@
-// ХОДЫ и ростер персонажей.
+// ХОДЫ и ростер персонажей. Множители оружия накладываются при старте атаки.
 
 export const MOVES = {
   light1: {
@@ -25,24 +25,41 @@ export const MOVES = {
     windup: 0.06, active: 0.18, recovery: 0.14,
     dmg: 11, kb: 220, stun: 0.3, kind: 'slash',
   },
+  // выпад в беге — рывок с ударом
+  rush: {
+    windup: 0.09, active: 0.12, recovery: 0.26,
+    dmg: 11, kb: 300, stun: 0.34, kind: 'slash',
+  },
 };
 
 export const ROSTER = [
   {
     id: 'twinBlades',
-    name: 'ДВОЙНОЙ КЛИНОК',
+    name: 'МАСТЕР КЛИНКА',
     epithet: 'Танцующая тень',
-    weapon: 'knives',
     speed: 1.0, power: 1.0, mass: 1.0,
     stats: { speed: 86, power: 62, control: 78 },
-    locked: false,
-    desc: 'Два коротких клинка. Быстрые цепочки, финты и вихревой рывок.',
+    desc: 'Сбалансированный боец: быстрые цепочки, финты и вихревой рывок.',
   },
-  { id: 'staff', name: 'ПОСОХ', epithet: 'Страж храма', locked: true, stats: { speed: 70, power: 70, control: 84 } },
-  { id: 'katana', name: 'КАТАНА', epithet: 'Один удар', locked: true, stats: { speed: 74, power: 88, control: 66 } },
-  { id: 'spear', name: 'КОПЬЁ', epithet: 'Дальний яд', locked: true, stats: { speed: 68, power: 76, control: 80 } },
-  { id: 'chains', name: 'ЦЕПИ', epithet: 'Хаос', locked: true, stats: { speed: 62, power: 72, control: 58 } },
-  { id: 'fists', name: 'КУЛАКИ', epithet: 'Голая воля', locked: true, stats: { speed: 92, power: 58, control: 72 } },
+  {
+    id: 'berserk',
+    name: 'КРОВАВЫЙ ГРОМ',
+    epithet: 'Удар тяжелее жизни',
+    speed: 0.88, power: 1.28, mass: 1.18,
+    stats: { speed: 62, power: 92, control: 58 },
+    desc: 'Медленный, но каждый удар — как обвал. Пробивает блок чаще.',
+  },
+  {
+    id: 'ghost',
+    name: 'ПРИЗРАК',
+    epithet: 'Не коснёшься',
+    speed: 1.22, power: 0.84, mass: 0.88,
+    stats: { speed: 96, power: 52, control: 88 },
+    desc: 'Лёгкий и злой: быстрые уклонения, короткие окна, много финтов.',
+  },
 ];
+
+// Каждый боец доступен — выбор влияет только на статы.
+ROSTER.forEach((c) => { c.locked = false; if (!c.desc) c.desc = ''; });
 
 export const STAGES = ['bg/stage1.jpg', 'bg/stage2.jpg', 'bg/stage3.jpg'];

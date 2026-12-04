@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Swords, Lock } from 'lucide-react';
+import { ChevronLeft, Swords, Shuffle } from 'lucide-react';
 import { ROSTER, STAGES } from '../game/moves.js';
 import { Fighter } from '../game/fighter.js';
 import { sfx } from '../game/audio.js';
@@ -88,7 +88,7 @@ function Preview({ char }) {
   return <canvas ref={ref} width={760} height={620} className="preview-canvas" />;
 }
 
-export default function CharacterSelect({ onBack, onStart, char, setChar }) {
+export default function CharacterSelect({ onBack, onStart, char, setChar, weapon, rerollWeapon }) {
   const [hoverLock, setHoverLock] = useState(false);
   const pick = (c) => {
     if (c.locked) { sfx.ui(); setHoverLock(true); setTimeout(() => setHoverLock(false), 400); return; }
@@ -119,6 +119,16 @@ export default function CharacterSelect({ onBack, onStart, char, setChar }) {
                   <div className="stat-bar"><i style={{ width: `${v}%` }} /></div>
                 </div>
               ))}
+            </div>
+            <div className="plate-weapon">
+              <div className="weapon-info">
+                <span className="weapon-label">ОРУЖИЕ · СЛУЧАЙНОЕ</span>
+                <b>{weapon.name}</b>
+                <em>{weapon.desc}</em>
+              </div>
+              <button className="reroll-btn" onClick={() => { sfx.ui(); rerollWeapon(); }}>
+                <Shuffle size={16} /> ПЕРЕБРОСИТЬ
+              </button>
             </div>
             <button className="menu-btn primary big" onClick={() => { sfx.ui(); onStart(); }}>
               <Swords size={20} /> НА БОЙ

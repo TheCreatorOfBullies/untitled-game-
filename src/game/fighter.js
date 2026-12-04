@@ -1,15 +1,24 @@
-// БОЕЦ: состояние, физика тела, анимация, ткань (шарф/пояс), регдолл при KO.
-import { fk, drawFighter } from './rig.js';
+// БОЕЦ: состояние, физика тела, анимация (ходьба/бег/присяд/прыжок/перекаты),
+// ткань (роба/шарф), мышечное напряжение, регдолл при KO.
+import { fk, drawFighter, drawRobe } from './rig.js';
 import {
-  IDLE, GUARD, HIT_HEAD, HIT_BODY, ATTACK_POSES,
-  sampleKeys, runPose, jumpPose, idlePose, lerpPose,
+  IDLE, GUARD, CROUCH, HIT_HEAD, HIT_BODY, ROLL_TUCK, DASH_POSE,
+  sampleKeys, runPose, walkPose, jumpPose, idlePose, lerpPose, WEAPON_POSES,
 } from './anim.js';
 import { MOVES } from './moves.js';
+import { pickWeapon } from './weapons.js';
 
 if (typeof window !== 'undefined') window.__rig = { fk };
 
 const G = 2400;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// Тайминги уклонений (сек): i-frames в скобках.
+export const DODGE = {
+  rollBack: { dur: 0.5, ifr: [0.06, 0.34], speed: -640 },
+  rollFwd: { dur: 0.5, ifr: [0.06, 0.34], speed: 680 },
+  dash: { dur: 0.3, ifr: [0.05, 0.19], speed: 780 },
+};
 
 function makeRope(n, seg) {
   const pts = [];
@@ -68,7 +77,6 @@ function drawRope(ctx, rope, w0, w1, fill, rim) {
 
 // ---- регдолл ----
 const RD_BONES = [
-  // [nodeA, nodeB, w0, w1]
   ['hips', 'chest', 30, 40],
   ['chest', 'neck', 40, 16],
   ['neck', 'head', 15, 20],
@@ -84,7 +92,6 @@ const RD_BONES = [
   ['elbowL', 'handL', 11, 8],
 ];
 const RD_LINKS = [
-  // [a, b, len, stiff]
   ['hips', 'chest', 52, 1],
   ['chest', 'neck', 42, 1],
   ['neck', 'head', 32, 1],
@@ -92,7 +99,6 @@ const RD_LINKS = [
   ['hips', 'kneeL', 64, 1], ['kneeL', 'ankleL', 60, 1], ['ankleL', 'toeL', 20, 1],
   ['chest', 'elbowR', 46, 1], ['elbowR', 'handR', 42, 1],
   ['chest', 'elbowL', 45, 1], ['elbowL', 'handL', 41, 1],
-  // жёсткость корпуса и лимиты суставов
   ['hips', 'neck', 88, 0.8],
   ['hips', 'elbowR', 70, 0.35], ['hips', 'elbowL', 69, 0.35],
   ['chest', 'kneeR', 80, 0.2], ['chest', 'kneeL', 80, 0.2],
@@ -101,58 +107,91 @@ const RD_LINKS = [
 ];
 
 export class Fighter {
-  constructor(char, x, y, facing, isCPU = false) {
+  constructor(char, x, y, facing, isCPU = false, weaponId = null) {
     this.char = char;
+    this.weapon = pickWeapon(weaponId || char.weapon);
     this.pos = { x, y };
     this.vel = { x: 0, y: 0 };
     this.facing = facing;
     this.isCPU = isCPU;
     this.hp = 100; this.maxhp = 100;
     this.grounded = true;
-    this.state = 'idle';       // idle|move|jump|attack|guard|hit|ko
+    this.state = 'idle';       // idle|move|crouch|jump|attack|guard|dodge|hit|ko
     this.attack = null;
     this.hitstun = 0; this.hitstunMax = 0.3;
     this.guard = false;
+    this.crouching = false;
+    this.dodge = null;         // {kind, t}
+    this.iframe = false;
+    this.runT = 0;             // окно бега после двойного тапа
+    this.running = false;
     this.cds = { special: 0 };
     this.combo = 0; this.comboT = 0;
     this.phase = 0;
     this.pose = { ...IDLE };
     this.gripR = 0; this.gripL = 0;
-    this.flourishT = -2;        // отрицательный = пауза до следующего финта
-    this.spinA = 0;             // визуальный вихрь спец-атаки
+    this.flourishT = -2;
+    this.spinA = 0;
+    this.rollA = 0;            // угол тела в перекате
     this.joints = null;
     this.wound = 0;
     this.dripT = 0;
     this.stepT = 0;
     this.chainQueued = false;
-    this.trail = [];            // след клинка
+    this.trail = [];
     this.blockFlash = 0;
     this.ragdoll = null;
     this.scarf = makeRope(9, 9);
     this.sash = makeRope(6, 11);
+    this.flex = 0;             // мышечное напряжение 0..1
+    this._landed = false;
     this._tmpPose = null;
     this._computeJoints();
   }
 
   get speedBase() { return 330 * (this.char.speed || 1); }
 
+  /** Дальность ударов с учётом оружия. */
+  get reach() { return this.weapon.len + 46; }
+
   // ---------- атаки ----------
   startAttack(kind, seq) {
-    const m = MOVES[kind];
-    if (!m || this.attack || this.hitstun > 0 || this.state === 'ko') return false;
+    const base = MOVES[kind];
+    if (!base || this.attack || this.hitstun > 0 || this.state === 'ko' || this.dodge) return false;
     if (kind === 'special' && this.cds.special > 0) return false;
+    // множители оружия: скорость окон, урон, отброс
+    const ws = this.weapon.speed;
+    const heavyClass = this.weapon.anim === 'power';
+    const m = {
+      ...base,
+      windup: base.windup / ws,
+      active: base.active / (0.85 + ws * 0.15),
+      recovery: base.recovery / ws,
+      dmg: base.dmg * this.weapon.dmg,
+      kb: base.kb * this.weapon.kb,
+      guardBreak: base.guardBreak || (heavyClass && kind === 'heavy'),
+    };
+    if (base.cd) m.cd = base.cd;
     this.attack = { kind, t: 0, active: false, lunge: false, hitCount: 0, m, seqSeen: seq ?? -1 };
     this.state = 'attack';
     this.chainQueued = false;
     this.guard = false;
+    this.crouching = false;
     if (kind === 'special') this.cds.special = m.cd;
+    // свист клинка на замахе
+    this._world?.audio?.slash?.(m.kind, 'wind');
     return true;
   }
 
   // ---------- получение урона ----------
   takeHit(spec, dirx, diry, zone, attacker) {
     if (this.state === 'ko') return { killed: false, blocked: false };
+    // i-frames уклонения — атака проходит сквозь
+    if (this.iframe) return { killed: false, blocked: false, dodged: true };
     const fromFront = Math.sign(attacker.pos.x - this.pos.x) === this.facing;
+    // присед: верхние удары проходят над головой
+    const ducked = this.crouching && zone === 'head' && spec.kind !== 'crush' && spec.kind !== 'whirl';
+    if (ducked) return { killed: false, blocked: false, dodged: true };
     if (this.guard && fromFront && this.state !== 'attack') {
       const blocked = !spec.guardBreak;
       if (blocked) {
@@ -174,6 +213,7 @@ export class Fighter {
     this.hitstunMax = this.hitstun;
     this.attack = null;
     this.chainQueued = false;
+    this.dodge = null;
     this.state = 'hit';
     this._hitPose = zone === 'head' ? HIT_HEAD : HIT_BODY;
     if (this.hp <= 0) return { killed: true, blocked: false, dmg };
@@ -184,8 +224,8 @@ export class Fighter {
     this.state = 'ko';
     this.attack = null;
     this.guard = false;
+    this.dodge = null;
     this.hp = 0;
-    // узлы регдолла из текущих суставов
     const j = this.joints;
     const nodes = {};
     const N = (x, y) => ({ x, y, px: x, py: y });
@@ -203,7 +243,6 @@ export class Fighter {
     nodes.handR = N(j.handR.ex, j.handR.ey);
     nodes.elbowL = N(j.foreArmL.ex, j.foreArmL.ey);
     nodes.handL = N(j.handL.ex, j.handL.ey);
-    // импульс
     const iv = power / Math.sqrt(this.char.mass || 1);
     for (const k in nodes) {
       const n = nodes[k];
@@ -211,18 +250,31 @@ export class Fighter {
       n.px = n.x - dirx * iv * jitter * 0.016;
       n.py = n.y - (diry * iv * 0.4 + 60) * 0.016;
     }
-    this.ragdoll = { nodes, links: RD_LINKS };
+    this.ragdoll = { nodes, links: RD_LINKS, hitGround: false };
   }
 
-  ragdollStep(dt, ground) {
+  ragdollStep(dt, ground, world) {
     const { nodes, links } = this.ragdoll;
     const d = 0.99;
+    let maxVy = 0;
     for (const k in nodes) {
       const n = nodes[k];
       const vx = (n.x - n.px) * d;
       const vy = (n.y - n.py) * d;
+      maxVy = Math.max(maxVy, Math.abs(vy));
       n.px = n.x; n.py = n.y;
       n.x += vx; n.y += vy + G * dt * dt;
+    }
+    // первый удар тела о землю — глухой SFX
+    if (!this.ragdoll.hitGround && maxVy > 300) {
+      let touched = false;
+      for (const k in nodes) if (nodes[k].y >= ground - 1) { touched = true; break; }
+      if (touched) {
+        this.ragdoll.hitGround = true;
+        world?.audio?.bodyFall?.();
+        world?.fx?.dust?.(this.pos.x, ground, 8);
+        world?.fx?.shakeAdd?.(4);
+      }
     }
     for (let it = 0; it < 5; it++) {
       for (const [a, b, len, stiff] of links) {
@@ -240,7 +292,7 @@ export class Fighter {
           const vx = n.x - n.px;
           n.y = ground;
           n.py = n.y + (n.py - n.y) * 0.2;
-          n.px = n.x - vx * 0.72; // трение о землю
+          n.px = n.x - vx * 0.72;
         }
       }
     }
@@ -248,20 +300,22 @@ export class Fighter {
 
   // ---------- шаг ----------
   update(dt, inp, world) {
-    this.animT += dt;
+    this._world = world;
+    this.animT = (this.animT || 0) + dt;
     if (this.cds.special > 0) this.cds.special -= dt;
     if (this.blockFlash > 0) this.blockFlash -= dt;
+    if (this.runT > 0) this.runT -= dt;
     if (this.comboT > 0) { this.comboT -= dt; if (this.comboT <= 0) this.combo = 0; }
-    // финты ножами на месте
+    // финты оружием на месте
     if (this.flourishT < 0) {
       this.flourishT += dt;
       if (this.flourishT >= 0 && this.state !== 'ko' && !this.attack && this.grounded && Math.random() < 0.6) {
-        this.flourishT = 0.0001; // старт
+        this.flourishT = 0.0001;
       }
     }
 
     if (this.state === 'ko') {
-      this.ragdollStep(dt, world.groundY);
+      this.ragdollStep(dt, world.groundY, world);
       this._cloth(dt, world, true);
       return;
     }
@@ -269,25 +323,48 @@ export class Fighter {
     if (this.hitstun > 0) this.hitstun -= dt;
     const stunned = this.hitstun > 0;
 
-    // ---- ввод ----
-    const inAttack = !!this.attack;
-    this.guard = !!inp.guard && this.grounded && !inAttack && !stunned;
+    // ---- уклонения (высший приоритет после стана) ----
+    if (this.dodge) {
+      this._stepDodge(dt, world);
+      this._cloth(dt, world, false);
+      this._lastDt = dt;
+      this._computeJoints();
+      return;
+    }
 
-    if (!inAttack && !stunned) {
-      // движение
+    const inAttack = !!this.attack;
+
+    // ---- ввод ----
+    this.guard = !!inp.guard && this.grounded && !inAttack && !stunned && !inp.crouch;
+    // присяд
+    const wantCrouch = !!inp.crouch && this.grounded && !inAttack && !stunned;
+    if (wantCrouch && !this.crouching) world.audio?.step?.();
+    this.crouching = wantCrouch;
+
+    // старт уклонения
+    if (inp.dodge && this.grounded && !inAttack && !stunned && !wantCrouch) {
+      this.startDodge(inp.dodge, inp, world);
+    }
+
+    if (!inAttack && !stunned && !this.dodge) {
+      // движение: ходьба / бег / присяд
       let target = 0;
-      if (!this.guard) target = (inp.x || 0) * this.speedBase;
+      const speedMul = this.crouching ? 0.42 : (this.running ? 1.55 : 1);
+      if (!this.guard) target = (inp.x || 0) * this.speedBase * speedMul;
       else target = (inp.x || 0) * this.speedBase * 0.4;
       if (this.state === 'hit' && this.hitstun > 0) target = 0;
       const rate = this.grounded ? (inp.x ? 11 : 16) : 4;
       const k = 1 - Math.exp(-dt * rate);
       this.vel.x += (target - this.vel.x) * k;
 
+      // бег: включается из inp.run (движение удерживается)
+      this.running = !!inp.run && !!inp.x && this.grounded && !this.guard && !this.crouching;
+
       // разворот — быстрый
       if (inp.x && Math.abs(inp.x) > 0.15 && this.grounded) this.facing = Math.sign(inp.x);
 
       // прыжок
-      if (inp.jump && this.grounded) {
+      if (inp.jump && this.grounded && !this.crouching) {
         this.vel.y = -920 / Math.sqrt(this.char.mass || 1);
         this.grounded = false;
         world.fx?.dust(this.pos.x, world.groundY, 6);
@@ -297,14 +374,15 @@ export class Fighter {
       // атаки
       if (inp.light) {
         if (!this.grounded) this.startAttack('air', inp.pressSeq);
+        else if (inp.run && this.running) this.startAttack('rush', inp.pressSeq);
         else this.startAttack('light1', inp.pressSeq);
       } else if (inp.heavy) this.startAttack('heavy', inp.pressSeq);
       else if (inp.special) this.startAttack('special', inp.pressSeq);
     } else if (inAttack) {
       this._stepAttack(dt, inp, world);
-      this.vel.x *= Math.exp(-dt * 3.5); // атака не скользит по льду
+      this.vel.x *= Math.exp(-dt * 3.5);
     } else if (stunned) {
-      this.vel.x *= Math.exp(-dt * 5);   // стан: инерция гаснет
+      this.vel.x *= Math.exp(-dt * 5);
     }
 
     // физика
@@ -323,14 +401,15 @@ export class Fighter {
     } else this.grounded = false;
 
     // шаги
-    if (this.grounded && Math.abs(this.vel.x) > 60 && !inAttack) {
+    if (this.grounded && Math.abs(this.vel.x) > 60 && !inAttack && !this.crouching) {
       this.stepT -= dt;
-      if (this.stepT <= 0) { this.stepT = 0.28; world.audio?.step(); world.fx?.dust(this.pos.x, gy, 2); }
+      if (this.stepT <= 0) { this.stepT = this.running ? 0.19 : 0.28; world.audio?.step(); world.fx?.dust(this.pos.x, gy, 2); }
     }
 
-    // фаза бега
+    // фаза шага/бега
     if (Math.abs(this.vel.x) > 40 && this.grounded) {
-      this.phase += dt * (6 + Math.abs(this.vel.x) * 0.02);
+      const rate = this.running ? 11 : (this.crouching ? 4 : 6.5);
+      this.phase += dt * (rate + Math.abs(this.vel.x) * (this.running ? 0.024 : 0.014));
     }
 
     // вихрь спец-атаки
@@ -342,7 +421,7 @@ export class Fighter {
       if (this.spinA < 0.02) this.spinA = 0;
     }
 
-    // финт-вращение ножей
+    // финт-вращение оружием
     if (this.flourishT > 0 && !inAttack) {
       this.flourishT += dt;
       this.gripR = this.flourishT * 20;
@@ -362,14 +441,81 @@ export class Fighter {
       }
     }
 
+    // мышечное напряжение: атака/удар/бег/присяд
+    let flexTarget = 0.25;
+    if (this.attack && this.attack.active) flexTarget = 1;
+    else if (this.attack) flexTarget = 0.6;
+    else if (this.running) flexTarget = 0.7;
+    else if (this.crouching) flexTarget = 0.55;
+    else if (this.guard) flexTarget = 0.7;
+    else if (this.state === 'hit') flexTarget = 0.8;
+    this.flex += (flexTarget - this.flex) * (1 - Math.exp(-dt * 12));
+
     if (this.attack) this.state = 'attack';
+    else if (this.dodge) this.state = 'dodge';
     else if (this.hitstun <= 0) {
-      this.state = Math.abs(this.vel.x) > 40 ? 'move' : (this.guard ? 'guard' : 'idle');
+      this.state = Math.abs(this.vel.x) > 40
+        ? 'move'
+        : (this.crouching ? 'crouch' : (this.guard ? 'guard' : 'idle'));
     }
 
     this._cloth(dt, world, false);
     this._lastDt = dt;
     this._computeJoints();
+  }
+
+  // ---------- уклонения ----------
+  /** kind: rollBack | rollFwd | dash. inp.foeDir — куда противник, inp.dashDir — куда рывок. */
+  startDodge(kind, inp, world) {
+    const def = DODGE[kind];
+    if (!def) return false;
+    const foeDir = inp.foeDir || this.facing;
+    let dir;
+    if (kind === 'rollBack') dir = -foeDir;
+    else if (kind === 'rollFwd') dir = foeDir;
+    else dir = inp.dashDir || -foeDir;
+    if (!dir) dir = -foeDir;
+    this.dodge = { kind, t: 0, dir };
+    this.state = 'dodge';
+    this.attack = null;
+    this.guard = false;
+    this.crouching = false;
+    this.hitstun = 0;
+    this.vel.y = 0;
+    this.pos.y = Math.min(this.pos.y, world.groundY);
+    this.grounded = true;
+    world.audio?.roll?.();
+    world.fx?.dust?.(this.pos.x, world.groundY, 5);
+    return true;
+  }
+
+  _stepDodge(dt, world) {
+    const d = this.dodge;
+    const def = DODGE[d.kind];
+    d.t += dt;
+    const u = d.t / def.dur;
+    // i-frames
+    this.iframe = d.t >= def.ifr[0] && d.t <= def.ifr[1];
+    // движение: старт резкий, затухание
+    const speedCurve = Math.max(0, 1 - u * u);
+    this.vel.x = d.dir * def.speed * speedCurve;
+    this.pos.x += this.vel.x * dt;
+    // перекат крутит тело: вперёд — по направлению движения, назад — против
+    if (d.kind !== 'dash') {
+      const base = d.kind === 'rollFwd' ? 1 : -1;
+      const spin = base * (d.dir >= 0 ? 1 : -1);
+      this.rollA = spin * Math.min(1, u * 1.15) * Math.PI * 2;
+      if (u >= 1) this.rollA = 0;
+    } else {
+      this.rollA = Math.sin(u * Math.PI) * 0.35 * (d.dir >= 0 ? 1 : -1);
+    }
+    if (d.t >= def.dur) {
+      this.dodge = null;
+      this.iframe = false;
+      this.rollA = 0;
+      this.state = 'idle';
+      this.vel.x *= 0.4;
+    }
   }
 
   _stepAttack(dt, inp, world) {
@@ -383,6 +529,8 @@ export class Fighter {
       const lungePow = (m.kind === 'whirl' ? 240 : 190) / Math.sqrt(this.char.mass || 1);
       this.vel.x = this.facing * lungePow;
       world.audio?.slash(m.kind);
+      // мышцы вспыхивают в момент удара
+      this.flex = 1;
     }
     if (a.active && a.t >= m.windup + m.active) a.active = false;
 
@@ -414,12 +562,8 @@ export class Fighter {
   _cloth(dt, world, dead) {
     const gy = world.groundY;
     const wind = dead ? 0 : -this.vel.x * 0.55 - this.facing * 30;
-    const neck = dead && this.ragdoll
-      ? this.ragdoll.nodes.neck
-      : this.joints?.neck;
-    const pelvis = dead && this.ragdoll
-      ? this.ragdoll.nodes.hips
-      : this.joints?.pelvis;
+    const neck = dead && this.ragdoll ? this.ragdoll.nodes.neck : this.joints?.neck;
+    const pelvis = dead && this.ragdoll ? this.ragdoll.nodes.hips : this.joints?.pelvis;
     if (neck) stepRope(this.scarf, { x: neck.ex ?? neck.x, y: neck.ey ?? neck.y }, dt, 700, wind, gy);
     if (pelvis) stepRope(this.sash, { x: pelvis.sx ?? pelvis.x + this.facing * 6, y: (pelvis.sy ?? pelvis.y) + 8 }, dt, 800, wind * 0.7, gy);
   }
@@ -430,7 +574,6 @@ export class Fighter {
     const local = fk(this.pose);
     const rootX = this.pos.x;
     const rootY = this.pos.y;
-    // зеркало + сжатие вихря; углы тоже зеркалим: atan2(sin, k*cos)
     const kx = sgn * scale;
     const w = {};
     for (const key in local) {
@@ -444,14 +587,34 @@ export class Fighter {
         ex: mx(l.ex), ey: rootY + l.ey,
       };
     }
+    // поворот тела при перекате — вокруг таза
+    if (this.rollA) {
+      const cx = w.pelvis.sx; const cy = w.pelvis.sy;
+      const ca = Math.cos(this.rollA); const sa = Math.sin(this.rollA);
+      for (const key in w) {
+        const j = w[key];
+        for (const p of [['sx', 'sy'], ['ex', 'ey'], ['x', 'y']]) {
+          const dx = j[p[0]] - cx; const dy = j[p[1]] - cy;
+          j[p[0]] = cx + dx * ca - dy * sa;
+          j[p[1]] = cy + dx * sa + dy * ca;
+        }
+        j.a += this.rollA;
+      }
+    }
     this.joints = w;
     this._kx = kx;
-    // сглаживание позы к цели
     const target = this._targetPose();
     this.pose = lerpPose(this.pose, target, 1 - Math.exp(-18 * (this._lastDt || 0.016)));
   }
 
   _targetPose() {
+    if (this.dodge) {
+      const d = this.dodge;
+      const def = DODGE[d.kind];
+      const u = clamp(d.t / def.dur, 0, 1);
+      if (d.kind === 'dash') return lerpPose(IDLE, DASH_POSE, Math.sin(u * Math.PI));
+      return lerpPose(IDLE, ROLL_TUCK, Math.min(1, u * 2.4));
+    }
     if (this.state === 'hit' && this.hitstun > 0) {
       const u = clamp(this.hitstun / Math.max(0.01, this.hitstunMax), 0, 1);
       return lerpPose(IDLE, this._hitPose || HIT_BODY, Math.min(1, u * 1.6));
@@ -459,34 +622,57 @@ export class Fighter {
     if (this.attack) {
       const a = this.attack;
       const total = a.m.windup + a.m.active + a.m.recovery;
-      return sampleKeys(ATTACK_POSES[a.kind] || ATTACK_POSES.light1, a.t / total);
+      const set = WEAPON_POSES[this.weapon.anim] || WEAPON_POSES.blade;
+      return sampleKeys(set[a.kind] || set.light1, a.t / total);
+    }
+    if (this.crouching) {
+      // лёгкое покачивание в присяде
+      const b = Math.sin(this.animT * 2.2) * 0.04;
+      return { ...CROUCH, spine: CROUCH.spine + b, neck: CROUCH.neck - b };
     }
     if (this.guard) return GUARD;
     if (!this.grounded) return jumpPose(this.vel.y < 0);
-    if (Math.abs(this.vel.x) > 40) return runPose(this.phase);
+    if (this.running && Math.abs(this.vel.x) > 80) return runPose(this.phase, 1);
+    if (Math.abs(this.vel.x) > 40) {
+      const speed01 = clamp((Math.abs(this.vel.x) - 60) / 260, 0, 1);
+      const w = walkPose(this.phase);
+      return speed01 < 0.45 ? w : lerpPose(w, runPose(this.phase, 1), (speed01 - 0.45) / 0.55);
+    }
     const fl = this.flourishT > 0 ? clamp(this.flourishT / 0.5, 0, 1) : 0;
     return idlePose(this.animT, fl);
   }
 
-  /** Вершины клинков (мировые). */
   /** Мировой угол по локальному (зеркало/вихрь). */
   _worldAng(la) {
     const kx = this._kx || 1;
     return Math.atan2(Math.sin(la), kx * Math.cos(la));
   }
 
+  /** Вершины клинков (мировые) с учётом оружия. */
   bladeTips() {
     if (!this.joints) return [];
     const out = [];
     const spin = this.spinA * 2;
-    for (const side of ['R', 'L']) {
-      const hand = this.joints[side === 'R' ? 'handR' : 'handL'];
-      const grip = side === 'R'
-        ? this.gripR + spin
-        : this.gripL - spin;
-      const a = this._worldAng(hand.la + grip);
-      const bx = hand.ex; const by = hand.ey;
-      out.push({ x: bx + Math.cos(a) * 57, y: by + Math.sin(a) * 57, hx: bx, hy: by });
+    const w = this.weapon;
+    const handR = this.joints.handR;
+    const aR = this._worldAng(handR.la + this.gripR + spin);
+    out.push({
+      x: handR.ex + Math.cos(aR) * w.len,
+      y: handR.ey + Math.sin(aR) * w.len,
+      hx: handR.ex, hy: handR.ey,
+    });
+    const handL = this.joints.handL;
+    if (handL) {
+      const aL = this._worldAng(handL.la + this.gripL - spin);
+      let lenL;
+      if (w.dual) lenL = w.len;
+      else if (w.hands === 2) lenL = -w.len * 0.38; // обух/торец древка
+      else lenL = 10; // дальней кулак
+      out.push({
+        x: handL.ex + Math.cos(aL) * lenL,
+        y: handL.ey + Math.sin(aL) * lenL,
+        hx: handL.ex, hy: handL.ey,
+      });
     }
     return out;
   }
@@ -515,21 +701,32 @@ export class Fighter {
       this._drawCloth(ctx);
       return;
     }
-    // тень
-    ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath();
-    ctx.ellipse(this.pos.x, this.joints ? this.joints.pelvis.sy + 4 : this.pos.y + 4, 46, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
+    // силуэт БЕЗ теней: плоский чёрный, только контурная подсветка
     const spin = this.spinA * 2;
-    drawFighter(ctx, this.joints, {
+    const rim = this.blockFlash > 0
+      ? 'rgba(230,219,196,0.85)'
+      : (this.isCPU ? 'rgba(201,162,39,0.30)' : 'rgba(230,219,196,0.16)');
+    const opts = {
       fill: '#070707',
-      rim: this.blockFlash > 0 ? 'rgba(230,219,196,0.85)' : (this.isCPU ? 'rgba(201,162,39,0.30)' : 'rgba(230,219,196,0.16)'),
+      rim,
       angleR: this._worldAng(this.joints.handR.la + this.gripR + spin),
       angleL: this._worldAng(this.joints.handL.la + this.gripL - spin),
-    });
+      weapon: this.weapon,
+      twoHanded: this.weapon.hands === 2,
+      flex: this.flex,
+      helmet: true,
+    };
+
+    // роба: задняя пола → тело → передние полы
+    const robeOpts = {
+      sway: -this.vel.x * 0.16 - this.facing * 14 + (this.dodge ? 34 : 0),
+      phase: this.phase * 1.4 + this.animT * 3,
+      robeLen: this.crouching ? 110 : 150,
+      rim,
+    };
+    drawRobe(ctx, this.joints, robeOpts, 'back');
+    drawFighter(ctx, this.joints, opts);
+    drawRobe(ctx, this.joints, robeOpts, 'front');
     this._drawCloth(ctx);
   }
 
@@ -540,34 +737,61 @@ export class Fighter {
 
   _drawRagdoll(ctx) {
     const n = this.ragdoll.nodes;
-    const cap = (a, b, w0, w1) => {
+    const rim = this.isCPU ? 'rgba(201,162,39,0.3)' : 'rgba(230,219,196,0.16)';
+    const cap = (a, b, w0, w1, bulge = 0) => {
       const A = n[a]; const B = n[b];
       if (!A || !B) return;
-      const dx = B.x - A.x; const dy = B.y - A.y;
-      const L = Math.hypot(dx, dy) || 1;
-      const nx = -dy / L; const ny = dx / L;
-      const phi = Math.atan2(ny, nx);
       ctx.beginPath();
-      ctx.moveTo(A.x + nx * w0 / 2, A.y + ny * w0 / 2);
-      ctx.lineTo(B.x + nx * w1 / 2, B.y + ny * w1 / 2);
-      ctx.arc(B.x, B.y, w1 / 2, phi, phi + Math.PI, false);
-      ctx.lineTo(A.x - nx * w0 / 2, A.y - ny * w0 / 2);
-      ctx.arc(A.x, A.y, w0 / 2, phi + Math.PI, phi + Math.PI * 2, false);
-      ctx.closePath();
+      if (bulge > 0) {
+        // мышечный профиль и в регдолле
+        const dx = B.x - A.x; const dy = B.y - A.y;
+        const L = Math.hypot(dx, dy) || 1;
+        const ux = dx / L; const uy = dy / L;
+        const nx = -uy; const ny = ux;
+        const N = 10;
+        const left = []; const right = [];
+        for (let i = 0; i <= N; i++) {
+          const t = i / N;
+          const r = (w0 + (w1 - w0) * t) / 2 * (1 + bulge * Math.exp(-(((t - 0.4) / 0.3) ** 2)));
+          const px = A.x + ux * L * t; const py = A.y + uy * L * t;
+          left.push([px + nx * r, py + ny * r]);
+          right.push([px - nx * r, py - ny * r]);
+        }
+        ctx.moveTo(left[0][0], left[0][1]);
+        for (let i = 1; i <= N; i++) ctx.lineTo(left[i][0], left[i][1]);
+        for (let i = N; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+        ctx.closePath();
+      } else {
+        const dx = B.x - A.x; const dy = B.y - A.y;
+        const L = Math.hypot(dx, dy) || 1;
+        const nx = -dy / L; const ny = dx / L;
+        const phi = Math.atan2(ny, nx);
+        ctx.moveTo(A.x + nx * w0 / 2, A.y + ny * w0 / 2);
+        ctx.lineTo(B.x + nx * w1 / 2, B.y + ny * w1 / 2);
+        ctx.arc(B.x, B.y, w1 / 2, phi, phi + Math.PI, false);
+        ctx.lineTo(A.x - nx * w0 / 2, A.y - ny * w0 / 2);
+        ctx.arc(A.x, A.y, w0 / 2, phi + Math.PI, phi + Math.PI * 2, false);
+        ctx.closePath();
+      }
       ctx.fill();
       ctx.stroke();
     };
     ctx.save();
     ctx.fillStyle = '#070707';
-    ctx.strokeStyle = this.isCPU ? 'rgba(201,162,39,0.3)' : 'rgba(230,219,196,0.16)';
+    ctx.strokeStyle = rim;
     ctx.lineWidth = 1.2;
-    for (const [a, b, w0, w1] of RD_BONES) cap(a, b, w0, w1);
-    // голова — круг
+    const M = { thighR: 0.35, thighL: 0.3, shinR: 0.3, shinL: 0.26, upperArmR: 0.3, upperArmL: 0.26 };
+    for (const [a, b, w0, w1] of RD_BONES) cap(a, b, w0, w1, M[a] || 0);
+    // шлем на голове регдолла
     const h = n.head;
-    ctx.beginPath();
-    ctx.arc(h.x, h.y, 13, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (h) {
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, 13, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(h.x - 2, h.y - 4, 14, Math.PI * 0.95, Math.PI * 2.05);
+      ctx.fill(); ctx.stroke();
+    }
     ctx.restore();
   }
 }

@@ -4,10 +4,17 @@ export class FX {
   constructor() {
     this.parts = [];
     this.stains = [];
+    this.texts = [];
     this.shake = 0;
   }
 
   shakeAdd(a) { this.shake = Math.max(this.shake, a); }
+
+  /** Всплывающая надпись (уклонение, комбо). */
+  label(x, y, text, color = 'rgba(230,219,196,0.9)') {
+    this.texts.push({ x, y, text, color, t: 1.1 });
+    if (this.texts.length > 8) this.texts.shift();
+  }
 
   blood(x, y, n, dirx = 0, diry = 0, power = 1, drip = false) {
     for (let i = 0; i < n; i++) {
@@ -58,6 +65,12 @@ export class FX {
 
   step(dt, groundY) {
     this.shake *= Math.exp(-dt * 7);
+    for (let i = this.texts.length - 1; i >= 0; i--) {
+      const t = this.texts[i];
+      t.t -= dt;
+      t.y -= dt * 46;
+      if (t.t <= 0) this.texts.splice(i, 1);
+    }
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i];
       p.life -= dt;
@@ -87,6 +100,20 @@ export class FX {
   }
 
   drawParts(ctx) {
+    // надписи
+    for (const t of this.texts) {
+      const a = Math.min(1, t.t * 2);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = 'bold 30px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(5,5,5,0.8)';
+      ctx.strokeText(t.text, t.x, t.y);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x, t.y);
+      ctx.restore();
+    }
     for (const p of this.parts) {
       const a = Math.max(0, Math.min(1, p.life / p.max));
       if (p.type === 'blood') {

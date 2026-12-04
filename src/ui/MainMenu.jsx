@@ -32,15 +32,22 @@ export default function MainMenu({ sound, onToggleSound, onPlay }) {
             <button className="modal-x" onClick={() => setHelp(false)}><X size={18} /></button>
             <h3>УПРАВЛЕНИЕ</h3>
             <ul className="keys">
-              <li><b>A / D</b><span>движение</span></li>
+              <li><b>A / D</b><span>ходьба · двойной тап — бег</span></li>
               <li><b>W / ПРОБЕЛ</b><span>прыжок</span></li>
-              <li><b>S</b><span>блок</span></li>
-              <li><b>J</b><span>удар — цепочка из трёх</span></li>
+              <li><b>S / ↓</b><span>защита (блок)</span></li>
+              <li><b>C / CTRL</b><span>присяд (уклон от верхних)</span></li>
+              <li><b>Q</b><span>перекат назад</span></li>
+              <li><b>E</b><span>перекат вперёд</span></li>
+              <li><b>SHIFT</b><span>рывок-уклонение</span></li>
+              <li><b>J</b><span>удар — комбо из трёх</span></li>
               <li><b>K</b><span>тяжёлый (пробивает блок)</span></li>
-              <li><b>L</b><span>вихрь клинками</span></li>
+              <li><b>L</b><span>спец-вихрь</span></li>
               <li><b>ESC</b><span>пауза</span></li>
             </ul>
-            <p className="hint">На телефоне — экранные кнопки. Попадания по голове наносят больше урона.</p>
+            <p className="hint">
+              На телефоне — экранные кнопки: ⟲/⟳ перекаты, РЫВОК, ПРИСЯД, двойной тап по ←/→ — бег.
+              Попадания по голове злее. Оружие выпадает случайно — у врага своё.
+            </p>
           </div>
         </div>
       )}

@@ -5,7 +5,7 @@ import FightHUD from './FightHUD.jsx';
 import { sfx } from '../game/audio.js';
 
 const isTouch = typeof window !== 'undefined'
-  && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
 
 export default function Fight({ char, onExit, onRematch }) {
   const cvRef = useRef(null);
@@ -35,7 +35,7 @@ export default function Fight({ char, onExit, onRematch }) {
   }, [paused, result]);
 
   const hold = useCallback((name) => ({
-    onPointerDown: (e) => { e.preventDefault(); gameRef.current?.setTouch(name, true); },
+    onPointerDown: (e) => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); gameRef.current?.setTouch(name, true); },
     onPointerUp: (e) => { e.preventDefault(); gameRef.current?.setTouch(name, false); },
     onPointerLeave: () => gameRef.current?.setTouch(name, false),
     onPointerCancel: () => gameRef.current?.setTouch(name, false),
@@ -58,10 +58,14 @@ export default function Fight({ char, onExit, onRematch }) {
           <div className="touch-pad left">
             <button className="t-btn up" {...hold('jump')}>↑</button>
             <button className="t-btn left" {...hold('left')}>←</button>
-            <button className="t-btn down" {...hold('down')}>↓</button>
+            <button className="t-btn down" {...hold('down')}>БЛОК</button>
             <button className="t-btn right" {...hold('right')}>→</button>
+            <button className="t-btn crouch" {...hold('crouch')}>ПРИСЯД</button>
+            <button className="t-btn dash" {...hold('dash')}>РЫВОК</button>
           </div>
           <div className="touch-pad right">
+            <button className="t-btn dodgeBack" {...hold('dodgeBack')}>⟲ НАЗАД</button>
+            <button className="t-btn dodgeFwd" {...hold('dodgeFwd')}>ВПЕРЁД ⟳</button>
             <button className="t-btn atk" {...hold('light')}>УДАР</button>
             <button className="t-btn heavy" {...hold('heavy')}>ТЯЖ</button>
             <button className="t-btn spec" {...hold('special')}>ВИХРЬ</button>

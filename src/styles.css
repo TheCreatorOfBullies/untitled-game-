@@ -187,6 +187,37 @@ button { font-family: inherit; cursor: pointer; }
 .stat-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ochre), #a8683a); }
 .stage-plate .menu-btn { margin-top: 8px; align-self: flex-start; }
 
+/* плашка случайного оружия */
+.plate-weapon {
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 6px; padding: 10px 14px;
+  background: rgba(8,7,5,0.72);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ochre);
+  border-radius: 4px;
+  max-width: 560px;
+}
+.weapon-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.weapon-label { font-size: 9.5px; letter-spacing: 0.24em; color: var(--ochre); }
+.weapon-info b { font-size: 16px; letter-spacing: 0.14em; color: var(--bone); }
+.weapon-info em { font-style: normal; font-size: 12px; color: var(--bone-dim); }
+.reroll-btn {
+  display: flex; align-items: center; gap: 7px;
+  padding: 9px 14px; flex-shrink: 0;
+  background: var(--stone-hi); border: 1px solid var(--line);
+  color: var(--bone); border-radius: 4px;
+  font-size: 11px; letter-spacing: 0.14em; font-weight: 600;
+}
+.reroll-btn:hover { border-color: var(--ochre); color: var(--ochre); }
+
+/* оружие под именем в HUD */
+.hud-weapon {
+  font-size: 9.5px; letter-spacing: 0.2em; color: var(--ochre);
+  text-shadow: 0 2px 6px #000; opacity: 0.9;
+}
+.hud-side.right .hud-weapon { align-self: flex-end; }
+.hud-side.left .hud-weapon { align-self: flex-start; }
+
 .select-roster {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -318,15 +349,35 @@ button { font-family: inherit; cursor: pointer; }
   touch-action: none;
 }
 .t-btn:active { background: rgba(201,162,39,0.3); border-color: var(--ochre); }
-.touch-pad.left .t-btn { width: 64px; height: 64px; }
+.touch-pad.left .t-btn { width: 64px; height: 64px; font-size: 13px; }
 .t-btn.up { left: 63px; top: 0; }
-.t-btn.down { left: 63px; bottom: 0; }
+.t-btn.down { left: 63px; bottom: 0; font-size: 10.5px !important; letter-spacing: 0.04em; }
 .t-btn.left { left: 0; top: 63px; }
 .t-btn.right { right: 0; top: 63px; }
-.touch-pad.right .t-btn { width: 78px; height: 78px; }
-.t-btn.atk { left: 0; bottom: 30px; border-color: rgba(230,219,196,0.75); }
-.t-btn.heavy { right: 56px; top: 0; }
-.t-btn.spec { right: 0; bottom: 30px; border-color: rgba(201,162,39,0.7); color: var(--ochre); }
+/* присяд и рывок под крестовиной */
+.t-btn.crouch {
+  left: 0; top: -74px;
+  width: 74px !important; height: 40px !important;
+  border-radius: 20px; font-size: 11px !important; letter-spacing: 0.08em;
+}
+.t-btn.dash {
+  left: 78px; top: -74px;
+  width: 74px !important; height: 40px !important;
+  border-radius: 20px; font-size: 11px !important; letter-spacing: 0.08em;
+  border-color: rgba(201,162,39,0.55); color: var(--ochre);
+}
+.touch-pad.right { width: 250px; height: 250px; bottom: 20px; }
+.touch-pad.right .t-btn { width: 76px; height: 76px; font-size: 12px; letter-spacing: 0.04em; }
+/* ряд уклонений над боевыми кнопками */
+.t-btn.dodgeBack, .t-btn.dodgeFwd {
+  top: -6px; width: 104px !important; height: 42px !important;
+  border-radius: 21px; font-size: 12px !important;
+}
+.t-btn.dodgeBack { left: -8px; }
+.t-btn.dodgeFwd { left: 108px; }
+.t-btn.atk { left: 0; bottom: 26px; border-color: rgba(230,219,196,0.75); font-size: 15px !important; }
+.t-btn.heavy { right: 84px; bottom: 96px; }
+.t-btn.spec { right: 0; bottom: 26px; border-color: rgba(201,162,39,0.7); color: var(--ochre); }
 
 /* результат */
 .result {
@@ -360,4 +411,39 @@ button { font-family: inherit; cursor: pointer; }
 @media (max-height: 500px) {
   .menu-title { font-size: 64px; }
   .menu-btn { padding: 10px 22px; min-width: 240px; }
+}
+
+/* ============ ТЕЛЕФОНЫ ============ */
+@media (pointer: coarse), (max-width: 820px) {
+  .hud-row { top: 6px; left: 8px; right: 8px; gap: 8px; }
+  .hud-name { font-size: 10px; letter-spacing: 0.16em; padding: 3px 7px; }
+  .hud-timer { font-size: 26px; min-width: 54px; padding: 2px 8px; }
+  .hp-bar { height: 13px; }
+  .hud-pause { top: 58px; right: 8px; width: 36px; height: 36px; }
+  .combo { left: 16px; top: 86px; font-size: 16px; }
+  .combo b { font-size: 32px; }
+  .special-cd { right: 12px; bottom: 240px; }
+
+  .touch-pad.left { left: 14px; bottom: 18px; transform: scale(0.92); transform-origin: bottom left; }
+  .touch-pad.right { right: 12px; bottom: 14px; transform: scale(0.9); transform-origin: bottom right; }
+
+  .modal-card { padding: 24px 22px; min-width: 0; width: min(92vw, 420px); }
+  .keys b { min-width: 108px; font-size: 12px; }
+  .keys span { font-size: 12.5px; }
+  .menu-btn { min-width: min(78vw, 300px); padding: 13px 20px; font-size: 14px; }
+
+  .plate-weapon { padding: 8px 10px; gap: 8px; }
+  .weapon-info b { font-size: 14px; }
+  .weapon-info em { display: none; }
+  .reroll-btn { padding: 8px 10px; font-size: 10px; }
+}
+
+/* портрет: бой сверху, управление снизу */
+@media (pointer: coarse) and (orientation: portrait) {
+  .fight-canvas { object-fit: contain; height: auto; top: 0; bottom: auto; aspect-ratio: 16 / 9; }
+  .fight-screen { justify-content: flex-start; background: #000; }
+  .hud { bottom: auto; height: 56vw; }
+  .touch-pad.left { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .touch-pad.right { bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .result { bottom: 0; top: auto; height: auto; padding-bottom: 40vh; }
 }
