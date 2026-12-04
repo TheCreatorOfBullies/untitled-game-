@@ -214,6 +214,7 @@ button { font-family: inherit; cursor: pointer; }
 .hud-weapon {
   font-size: 9.5px; letter-spacing: 0.2em; color: var(--ochre);
   text-shadow: 0 2px 6px #000; opacity: 0.9;
+  white-space: nowrap;
 }
 .hud-side.right .hud-weapon { align-self: flex-end; }
 .hud-side.left .hud-weapon { align-self: flex-start; }
@@ -264,7 +265,8 @@ button { font-family: inherit; cursor: pointer; }
 .hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .hud-row {
   position: absolute; top: 12px; left: 14px; right: 14px;
-  display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px;
+  /* minmax(0,…): широкие полосы HP не распирают сетку за край экрана */
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 16px;
   align-items: start;
 }
 .hud-side { display: flex; flex-direction: column; gap: 6px; }
@@ -278,7 +280,7 @@ button { font-family: inherit; cursor: pointer; }
 }
 .hud-side.right .hud-name { align-self: flex-end; }
 .hp-bar {
-  width: min(46vw, 520px); height: 18px;
+  width: min(46vw, 520px); max-width: 100%; height: 18px;
   background: rgba(0,0,0,0.72);
   border: 1px solid var(--line);
   transform: skewX(-14deg);
@@ -302,7 +304,8 @@ button { font-family: inherit; cursor: pointer; }
   padding: 2px 12px; border-radius: 4px;
 }
 .hud-pause {
-  position: absolute; top: 76px; right: 16px; z-index: 8;
+  /* под таймером, по центру — не перекрывает подписи оружия по краям */
+  position: absolute; top: 64px; left: 50%; transform: translateX(60px); z-index: 8;
   width: 40px; height: 40px;
   display: flex; align-items: center; justify-content: center;
   background: rgba(8,7,5,0.7); border: 1px solid var(--line);
@@ -378,6 +381,7 @@ button { font-family: inherit; cursor: pointer; }
 .t-btn.atk { left: 0; bottom: 26px; border-color: rgba(230,219,196,0.75); font-size: 15px !important; }
 .t-btn.heavy { right: 84px; bottom: 96px; }
 .t-btn.spec { right: 0; bottom: 26px; border-color: rgba(201,162,39,0.7); color: var(--ochre); }
+.t-btn.spec.cd { opacity: 0.5; border-color: rgba(230,219,196,0.25); color: var(--bone-dim); font-size: 13px !important; }
 
 /* результат */
 .result {
@@ -419,10 +423,11 @@ button { font-family: inherit; cursor: pointer; }
   .hud-name { font-size: 10px; letter-spacing: 0.16em; padding: 3px 7px; }
   .hud-timer { font-size: 26px; min-width: 54px; padding: 2px 8px; }
   .hp-bar { height: 13px; }
-  .hud-pause { top: 58px; right: 8px; width: 36px; height: 36px; }
+  .hud-pause { top: 50px; left: 50%; right: auto; transform: translateX(58px); width: 36px; height: 36px; }
   .combo { left: 16px; top: 86px; font-size: 16px; }
   .combo b { font-size: 32px; }
-  .special-cd { right: 12px; bottom: 240px; }
+  /* индикатор кулдауна — на самой кнопке ВИХРЬ, без кольца поверх кнопок */
+  .special-cd { display: none; }
 
   .touch-pad.left { left: 14px; bottom: 18px; transform: scale(0.92); transform-origin: bottom left; }
   .touch-pad.right { right: 12px; bottom: 14px; transform: scale(0.9); transform-origin: bottom right; }
