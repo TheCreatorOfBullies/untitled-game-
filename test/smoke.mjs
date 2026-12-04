@@ -150,5 +150,117 @@ for (let i = 0; i < 1800; i++) {
 }
 ok(hits > 0 || x1.attack || x2.attack, 'ИИ-сражение идёт без зависаний');
 
+console.log('— полный цикл Game (ввод, клинки, HUD, рендер) —');
+{
+  // заглушки браузерного окружения
+  globalThis.window = globalThis.window || globalThis;
+  window.addEventListener = window.addEventListener || (() => {});
+  window.removeEventListener = window.removeEventListener || (() => {});
+  globalThis.Image = class { constructor() { this.complete = false; this.naturalWidth = 0; } set src(v) {} };
+  globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.performance = globalThis.performance || { now: () => Date.now() };
+
+  const { Game } = await import('../src/game/engine.js');
+  const mkCtx = () => new Proxy({}, {
+    get(t, prop) {
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (prop === 'canvas') return { width: 1280, height: 720 };
+      if (typeof prop === 'string') return () => undefined;
+      return undefined;
+    },
+    set() { return true; },
+  });
+  const canvas = { getContext: () => mkCtx() };
+  let hud = null; let ended = null;
+  const g = new Game(canvas, {
+    char: { id: 'test', name: 'Т', speed: 1, power: 1, mass: 1, weapon: 'katana' },
+    stage: 0,
+    onHUD: (h) => { hud = h; },
+    onEnd: (r) => { ended = r; },
+  });
+  ok(g.p1.weapon.id === 'katana' && g.p2.weapon.id !== 'katana', 'оружия бойцов разные');
+  // симуляция ~4 секунды с вводом
+  for (let i = 0; i < 240; i++) {
+    g._frame(1 / 60);
+    if (i === 30) { g.edges.light = true; g.pressSeq++; }
+    if (i === 45) { g.edges.light = true; g.pressSeq++; }
+    if (i === 60) g.edges.dodgeBack = true;
+    if (i === 80) g.edges.heavy = true;
+    if (i === 100) g.edges.dash = true;
+    if (i === 120) g.edges.dodgeFwd = true;
+    if (i === 150) g.keys.KeyC = true;
+    if (i === 170) g.keys.KeyC = false;
+  }
+  ok(hud && typeof hud.hp1 === 'number' && hud.weapon1, `HUD отдаёт данные: ${hud?.weapon1} vs ${hud?.weapon2}`);
+  ok(hud.combo >= 0 && hud.timer <= 99, `комбо/таймер: ${hud.combo} ударов, ${hud.timer}с`);
+  g.keys = {};
+  // добиваем до конца
+  g.p2.hp = 1;
+  for (let i = 0; i < 300 && !ended; i++) {
+    g._frame(1 / 60);
+    if (i % 10 === 0) { g.edges.light = true; g.pressSeq++; }
+    g.p1.pos.x = g.p2.pos.x - 80;
+    g.p1.facing = 1;
+  }
+  ok(!!ended && ended.winner === 0, `бой завершается победой: ${JSON.stringify(ended)}`);
+  g.stop();
+}
+
+console.log('— рендер без браузера (геометрия: мышцы/шлем/роба/оружие) —');
+{
+  const mkCtx = () => new Proxy({}, {
+    get(t, prop) {
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
+        return () => ({ addColorStop() {} });
+      }
+      if (prop === 'canvas') return { width: 1280, height: 720 };
+      if (typeof prop === 'string') {
+        return (...args) => {
+          for (const a of args) {
+            if (typeof a === 'number' && !Number.isFinite(a)) {
+              throw new Error(`NaN/Inf в ctx.${String(prop)}(${args.join(',')})`);
+            }
+          }
+          return undefined;
+        };
+      }
+      return undefined;
+    },
+    set() { return true; },
+  });
+  const ctx = mkCtx();
+  let drawn = 0;
+  for (const w of WEAPONS) {
+    const f = new Fighter(char, 400, 640, 1, false, w.id);
+    f.update(0.016, { x: 0 }, world);
+    f.draw(ctx);
+    drawn++;
+    // кадры ключевых состояний
+    f.update(0.016, { x: 1, run: true }, world); f.draw(ctx);
+    f.update(0.016, { x: 0, crouch: true }, world); f.draw(ctx);
+    f.update(0.016, { x: 0, dodge: 'rollFwd', foeDir: 1 }, world);
+    for (let i = 0; i < 8; i++) f.update(0.016, { x: 0 }, world);
+    f.draw(ctx);
+    f.startAttack('heavy', 1);
+    for (let i = 0; i < 30; i++) { f.update(0.016, { x: 0 }, world); f.draw(ctx); }
+    f.ko(1, -0.3, 400);
+    for (let i = 0; i < 30; i++) { f.ragdollStep(1 / 60, 640, world); f.draw(ctx); }
+  }
+  ok(drawn === WEAPONS.length, `все ${drawn} бойцов отрисовываются без исключений`);
+
+  // HUD-фабрика и FX
+  const { FX, drawTrails } = await import('../src/game/fx.js');
+  const fx = new FX();
+  fx.blood(100, 100, 30, 1, -0.3, 1);
+  fx.label(100, 100, 'УКЛОН!');
+  fx.dust(100, 640, 5);
+  fx.spark(100, 100, 8);
+  for (let i = 0; i < 60; i++) fx.step(1 / 60, 640);
+  fx.drawStains(ctx, 640);
+  fx.drawParts(ctx);
+  ok(true, 'FX: кровь/надписи/пыль живут без ошибок');
+}
+
 console.log(fails === 0 ? '\nВСЕ ТЕСТЫ ПРОЙДЕНЫ' : `\nПРОВАЛЕНО: ${fails}`);
 process.exit(fails === 0 ? 0 : 1);
