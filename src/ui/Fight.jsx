@@ -68,7 +68,12 @@ export default function Fight({ char, onExit, onRematch }) {
             <button className="t-btn dodgeFwd" {...hold('dodgeFwd')}>ВПЕРЁД ⟳</button>
             <button className="t-btn atk" {...hold('light')}>УДАР</button>
             <button className="t-btn heavy" {...hold('heavy')}>ТЯЖ</button>
-            <button className="t-btn spec" {...hold('special')}>ВИХРЬ</button>
+            <button
+              className={`t-btn spec ${hud && !hud.specialReady ? 'cd' : ''}`}
+              {...hold('special')}
+            >
+              {hud && !hud.specialReady ? `${Math.ceil(hud.specialPct * 100)}%` : 'ВИХРЬ'}
+            </button>
           </div>
         </>
       )}
